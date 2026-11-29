@@ -8,6 +8,8 @@ extracted/
 
 # Generated recompilation and analysis output
 build/
+build-dsp-research/
+build-gameplay/
 build-file-completion/
 build-frame-clock/
 generated/

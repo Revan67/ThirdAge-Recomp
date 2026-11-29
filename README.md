@@ -14,14 +14,29 @@ An early-stage static recompilation of the North American original-Xbox release
 of *The Lord of the Rings: The Third Age* (`EA-095`, title ID `4541005F`,
 version 8) into a native Windows executable.
 
+The goal is playable native Windows execution using original legally supplied
+assets, not Xbox hardware reproduction. See the [active playability roadmap](docs/PLAYABILITY_ROADMAP.md)
+for gameplay, presentation, audio, controls and save/load acceptance criteria.
+Current gameplay is unverified; known-good playback and existing DSP gates remain
+preserved while native-service alternatives are assessed.
+
 This repository contains project-specific source code and research only. It
 does **not** contain the game executable, disc image, movies, audio, or other
 copyrighted game assets. You must supply files from a legally owned copy.
 
+## Workspace governance
+
+This independent project inherits [Governance v1](../../governance/README.md).
+Read [project guidance](AGENTS.md) and [migration notes](docs/WORKSPACE_MIGRATION.md)
+for preserved-build safeguards and temporary old-path compatibility.
+
 ## Current status
 
-**Startup reaches the main menu with working audio. Gameplay is not yet
-verified.** Status reviewed October 9, 2026.
+**The preserved playback build reaches the main menu with audio; a separate
+native-input build navigates the menu but stalls on New Game while waiting for
+DSP command 3. Gameplay remains unverified.** A muted diagnostic verified
+that using the guest's contiguous backing removes the measured tone from four
+looping voices. A permanent publication hook and audible validation are pending.
 
 These milestones describe the menu/audio source checkpoint and its matching
 runtime submodule revision. Game-code generation is still a local step, so a
@@ -48,6 +63,8 @@ comparison before being classified as a bug. See [project status](docs/STATUS.md
 ## Documentation
 
 - [Status, limitations and next milestone](docs/STATUS.md)
+- [New Game stall and voice backing evidence](docs/NEW_GAME_TRANSITION.md)
+- [Native audio candidate and offline effects validation](docs/NATIVE_AUDIO_CANDIDATE.md)
 - [First working-audio checkpoint](docs/WORKING_AUDIO_CHECKPOINT.md)
 - [Front-end investigation and latest verification](docs/FRONTEND_STATE_TRACE.md)
 - [Native/emulator startup comparison](docs/STARTUP_COMPARISON.md)
@@ -152,10 +169,16 @@ submodule alone does not carry runtime fixes into a clone.
 
 ## Licensing
 
-No project-root license has been selected yet. The runtime has its own
-[license and third-party notices](vendor/xboxrecomp/LICENSE); those do not
-automatically assign a license to this project's original files. No game-data
-distribution permission is implied.
+This project's original code is licensed under **GPL-2.0-or-later**; see
+[LICENSE](LICENSE) and [licensing and third-party scope](docs/LICENSING.md).
+You may redistribute and/or modify it under version 2 of the GNU General Public
+License, or (at your option) any later version. It is provided without warranty.
+
+Third-party components retain their own licenses and copyright notices. The
+runtime's existing MIT license is preserved; the imported DSP interpreter and
+its adapter are GPL-2.0-or-later. A combined executable containing the GPL core
+must meet GPL distribution requirements, not be advertised as MIT-only.
+No permission to distribute game data or captured firmware is implied.
 
 ## Disclaimer
 

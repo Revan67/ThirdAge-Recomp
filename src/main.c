@@ -40,6 +40,8 @@
 
 /* xboxrecomp runtime headers */
 #include <xbox/xboxrecomp.h>
+#include "ohci.h"
+#include "xinput_xbox.h"
 
 /*
  * If xboxrecomp.h is not an umbrella header in your setup, include
@@ -175,6 +177,7 @@ typedef struct MCPXAPUState MCPXAPUState;
 extern MCPXAPUState *mcpx_apu_init_standalone(uint8_t *ram_ptr);
 extern int mcpx_apu_irq_pending(void *opaque);
 extern void mcpx_apu_set_voice_memory(MCPXAPUState *, uint8_t *, size_t);
+extern void mcpx_apu_set_dsp_memory(MCPXAPUState *, uint8_t *, size_t);
 extern MCPXAPUState *g_apu_state;
 extern bool apu_hook_handle_mmio(PCONTEXT ctx, uintptr_t fault_addr,
                                  uint32_t fault_xbox_va, int is_write);
@@ -211,6 +214,11 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
         {
             uint32_t xbox_va =
                 (uint32_t)(fault_addr - (uintptr_t)g_xbox_mem_offset);
+
+            if (xbox_OhciOwnsAddress(xbox_va) &&
+                    xbox_OhciHandleMmio(ep->ContextRecord, xbox_va)) {
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
 
             if (xbox_va >= APU_TRAP_BASE && xbox_va < APU_TRAP_END
                     && apu_hook_handle_mmio(
@@ -395,6 +403,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
             size_t voice_bank_size = 0;
             uint8_t *voice_bank = xbox_GetContiguousMemoryBase(&voice_bank_size);
             mcpx_apu_set_voice_memory(g_apu_state, voice_bank, voice_bank_size);
+            /* DSP scratch/frame tables were audited separately from voices. */
+            mcpx_apu_set_dsp_memory(g_apu_state, voice_bank, voice_bank_size);
             xbox_RegisterInterruptSource(5, mcpx_apu_irq_pending, g_apu_state);
         }
         fprintf(stderr, "[BOOT] emulated APU %s\n",
@@ -408,12 +418,22 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     /* Step 4: Set game directory for file I/O path translation */
     {
         extern void xbox_path_init(const char *game_dir, const char *save_dir);
-        xbox_path_init(YOUR_GAME_DIR, NULL);
+        const char *test_save_dir = getenv("THIRDAGE_SAVE_DIR");
+        xbox_path_init(YOUR_GAME_DIR,
+                       test_save_dir && *test_save_dir ? test_save_dir : NULL);
     }
 
     /* Step 5: Initialize kernel bridge (thunk table in Xbox memory) */
     printf("Initializing kernel bridge...\n");
     xbox_kernel_bridge_init();
+
+    /* Gameplay input uses the native XAPI adapter (lazy backend init).
+     * RECOMP_USB explicitly selects original generated XAPI + USB research.
+     * Never silently switch modes after a fault. */
+    if (getenv("RECOMP_USB")) {
+        xbox_InputInit();
+        xbox_OhciInit();
+    }
 
     /* Step 6: Initialize stack */
     g_esp = XBOX_STACK_TOP;

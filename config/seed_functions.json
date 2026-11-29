@@ -22,5 +22,9 @@
  {
   "start": "0x0023A727",
   "note": "Runtime-reached XPP USB/input initialization routine."
+ },
+ {
+  "start": "0x0023EAC7",
+  "note": "Runtime-unresolved post-configuration controller class callback (controller-mixed-1792291341681518800). Independent entry after ret 8 at 0x23EAC4; returns ret 4 at 0x23EC18 and constructs original XID request 0x4200."
  }
 ]
