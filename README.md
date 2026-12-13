@@ -1,6 +1,6 @@
 # The Lord of the Rings: The Third Age — Recomp
 
-[![Local milestone](https://img.shields.io/badge/local%20milestone-menu%20%2B%20audio%20verified-brightgreen)](docs/STATUS.md)
+[![Local milestone](https://img.shields.io/badge/local%20diagnostic-Eregion%20movement%20%28muted%29-blue)](docs/STATUS.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows)](https://github.com/Revan67/ThirdAge-Recomp)
 [![Original hardware](https://img.shields.io/badge/original%20hardware-Xbox-107C10?logo=xbox)](https://en.wikipedia.org/wiki/Xbox_(console))
 [![Language](https://img.shields.io/github/languages/top/Revan67/ThirdAge-Recomp)](https://github.com/Revan67/ThirdAge-Recomp)
@@ -17,12 +17,12 @@ version 8) into a native Windows executable.
 The goal is playable native Windows execution using original legally supplied
 assets, not Xbox hardware reproduction. See the [active playability roadmap](docs/PLAYABILITY_ROADMAP.md)
 for gameplay, presentation, audio, controls and save/load acceptance criteria.
-Current gameplay is unverified; known-good playback and existing DSP gates remain
-preserved while native-service alternatives are assessed.
+The preserved playback build and the local gameplay diagnostic serve separate
+validation routes. The diagnostic has reached basic exploration in Eregion.
 
-This repository contains project-specific source code and research only. It
-does **not** contain the game executable, disc image, movies, audio, or other
-copyrighted game assets. You must supply files from a legally owned copy.
+This repository contains project-specific source code and research. Running the
+game requires assets from a legally owned copy. Xbox SDKs, game media, extracted
+assets, generated game code, and private captures are excluded from Git.
 
 ## Workspace governance
 
@@ -32,16 +32,16 @@ for preserved-build safeguards and temporary old-path compatibility.
 
 ## Current status
 
-**The preserved playback build reaches the main menu with audio; a separate
-native-input build navigates the menu but stalls on New Game while waiting for
-DSP command 3. Gameplay remains unverified.** A muted diagnostic verified
-that using the guest's contiguous backing removes the measured tone from four
-looping voices. A permanent publication hook and audible validation are pending.
+**The preserved playback build reaches the main menu with audible movies and
+menu music.** A separate local muted diagnostic completed the opening encounter,
+played Idrial's cinematic, and returned control in Eregion. The run advanced
+through the Adventure Mode prompts and followed the forest path to the ravine.
+The next Orc encounter, first save point, and audible gameplay on this
+diagnostic route remain unverified.
 
-These milestones describe the menu/audio source checkpoint and its matching
-runtime submodule revision. Game-code generation is still a local step, so a
-fresh clone is not yet a turnkey build. The local-checks badge is a recorded
-result, not a GitHub Actions/CI status.
+The exploration checkpoint records local testing. It requires game-code
+generation and local diagnostic overlays. The audio-check badge records
+local regression results.
 
 - Loads the original XBE sections and resolves the title's 117 kernel imports.
 - Renders the loading ring, legal splash/logo, EA, THX and New Line movies,
@@ -54,16 +54,15 @@ result, not a GitHub Actions/CI status.
   sample delivery, mixer advancement, IRQ status, voice-table backing and
   audio-thread lifecycle.
 
-The next milestone is **New Game → opening scene → first controllable
-gameplay**, checking input, transitions, 3D rendering, dialogue and effects.
-Broader rendering, voice resampling, DSP effects and audio/video synchronization
-remain unverified. Slight roughness in the EA logo audio needs a source/emulator
-comparison before being classified as a bug. See [project status](docs/STATUS.md).
+The next milestone is **tutorial rendering and frame pacing**. The active pass
+covers the forest scenes, first-battle camera and selection ring, and Idrial's
+cinematic through the Adventure Mode handoff. The [playability roadmap](docs/PLAYABILITY_ROADMAP.md)
+records the validation criteria.
 
 ## Documentation
 
 - [Status, limitations and next milestone](docs/STATUS.md)
-- [New Game stall and voice backing evidence](docs/NEW_GAME_TRANSITION.md)
+- [New Game transition and early audio research](docs/NEW_GAME_TRANSITION.md)
 - [Native audio candidate and offline effects validation](docs/NATIVE_AUDIO_CANDIDATE.md)
 - [First working-audio checkpoint](docs/WORKING_AUDIO_CHECKPOINT.md)
 - [Front-end investigation and latest verification](docs/FRONTEND_STATE_TRACE.md)

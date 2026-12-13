@@ -65,8 +65,8 @@ No new presentation, listening or synchronization pass is claimed.
 | --- | --- | --- |
 | Preserved startup/menu playback | Historical scoped pass | Retain exact reference; recheck candidate before promotion |
 | Native menu selection | Historical muted observation | Confirm mapping/release behavior in live candidate |
-| New Game/opening content/first battle | Blocked/unverified | Actual arrival, responsive turns, battle result and progression |
-| Exploration/event/area transition | Unverified | Movement, interaction, encounter and next-state evidence |
+| New Game/opening content/first battle | Scoped muted pass through target confirmation, 0 HP, Idrial's cinematic and Adventure Mode. Starting party and battle presentation can differ from xemu | Repeat the reference route and stabilize tutorial presentation and frame pacing |
+| Exploration/event/area transition | Basic movement verified after the tutorials. Route test reached the forest ravine with a chest visible across it | Verify passage, the next Orc encounter, and arrival at the first save point |
 | Save/quit/relaunch/load | Unverified | Persisted game-state comparison, not just host file round-trip |
 | Party/ability/equipment changes and later battles | Unverified | Correct costs, targets, effects, rewards and continuity |
 | Later scripted content/end-game progression | Unverified | Extend named route coverage; no extrapolation from first area |

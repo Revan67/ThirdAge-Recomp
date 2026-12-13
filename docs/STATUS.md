@@ -1,5 +1,57 @@
 # Project status
 
+## December 13, 2026 checkpoint — Tutorial to Eregion exploration
+
+**Observed in the muted native diagnostic.** New Game reached the first
+Ringwraith encounter, accepted Attack and target confirmation, and continued
+after 0 HP through Idrial's cinematic. The restored SetChoice and
+DisplayStatementPopup entries ran at the handoff. Adventure Mode tutorials
+and the Epic Scene prompt responded to input, and Berethor moved along the
+forest path. All 112 jump-table samples matched the original XBE in the
+popup retest. A follow-up reached a chest visible across a ravine without
+reaching the next Orc encounter or the first save point. The passage itself
+remains unverified.
+
+The checkpoint is the separate muted route executable, SHA-256
+`AEFE9EE1BD7834F4F92EF6732B01A661A91D0D2AEE5458473EF8A1B3123C9FF8`.
+Both working playback binaries retained their prior hashes. Save/load,
+audio, broader progression and presentation parity remain unverified on
+this route. See the [tutorial stabilization gate](PLAYABILITY_ROADMAP.md#active-gate--tutorial-rendering-and-frame-pacing).
+
+## December 8, 2026 checkpoint
+
+The separate muted gameplay candidate reaches the opening movie, the in-engine
+Eregion scene and the first battle presentation. A native trace reached the
+battle initializer through the original elapsed-time fallback. The normal
+Trigger event seen in the windowed xemu reference has not been observed in
+the native trace. The candidate has not demonstrated a command-ready battle,
+a playable turn, or progression.
+
+At the three matched forest strips, raw position samples and the clip and depth
+inputs agreed at closely aligned camera states. The opt-in renderer restores
+forest geometry and writes depth. Presentation differences and slow rendering
+remain. Audible playback through the guarded gameplay candidate is unverified.
+The playback reference retains its documented hash. See the
+[New Game transition evidence](NEW_GAME_TRANSITION.md) and
+[gameplay coverage](GAMEPLAY_COVERAGE.md).
+
+
+## December 3, 2026 checkpoint
+
+A bounded unmuted gameplay-candidate run eliminated the previously reported
+high-pitched tone, and the listener reported the rest of the audio sounded
+fine. New Game still hung. A matched muted rerun caught command 3 pending at
+the relocated slot and matched the earlier command-wait signature. The active
+playback reference keeps its documented hash.
+
+The publishing-thread shadow accepted the relocated command and staged
+1,248 program words and 1,656 resource words in private host memory.
+The original command handler has written back only to private scratch
+in replay. Live installation, serialized ownership and completion to the
+current request remain open. Track the evidence and next work in the
+[native audio candidate](NATIVE_AUDIO_CANDIDATE.md) and
+[New Game transition](NEW_GAME_TRANSITION.md).
+
 ## November 29, 2026 checkpoint
 
 WinDbg sampled the native main thread in the translated DSP command-3

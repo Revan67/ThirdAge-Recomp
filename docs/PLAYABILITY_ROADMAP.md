@@ -5,16 +5,41 @@ Inherits canonical GAME_RECOMP_PROFILE v1.2. The deliverable is the original
 game playable as native compiled Windows code using legally supplied original
 assets, not an Xbox hardware reproduction or whole-system-emulator launcher.
 
-## Active goals and acceptance routes
+## Active gate — Tutorial rendering and frame pacing
 
-November3 follow-up: [phases4–6 preparation and coverage](GAMEPLAY_COVERAGE.md)
-records the save-flush candidate fix, presentation safety checks and unverified
-gameplay matrix. These later phases are not runnable-route passes while New
-Game remains blocked. Do not infer progress beyond menu from synthetic tests.
+The December 13 checkpoint established basic exploration after Idrial's
+cinematic. Stabilize presentation from the opening forest sequence through the
+first encounter, Idrial's cinematic, and the first Adventure Mode prompts
+before expanding gameplay, save/load or subsystem work. Preserve the exact
+working playback binaries and the separate muted route.
 
-Prioritize the following routes in order; none is currently a gameplay pass.
-Use isolated saves, identified builds and equivalent state milestones, with
-repeat checks and recorded regressions/deviations. Menu arrival is not completion.
+1. **Measure a repeatable baseline.** Pin the tested graphics options and
+   use muted, isolated native runs and windowed xemu references. Match scene
+   or command milestones and note party differences. Record distinct
+   presented frames, guest flip submissions, host frame-time distributions
+   and scene duration separately. Collect a low-instrumentation control
+   before applying the existing render and pushbuffer timing sidecars.
+2. **Isolate visible differences.** Attribute the opaque black area beneath
+   the battle ring to a specific draw and compare its source RGBA, alpha/depth
+   state, destination and blend. Trace the battle camera separately using an
+   identified common draw at a matching camera update. Recheck forest geometry,
+   character materials and tutorial text as each change is tried.
+3. **Verify before moving on.** Repeat the matched route after each change.
+   Require readable tutorial panels, correct ring compositing and useful battle
+   framing, plus a repeatable cadence improvement in the slow scenes without
+   new stalls or loss of input and cinematic-to-exploration progression. Set
+   any numeric cadence target after measuring the reference and control.
+   The next Orc encounter and first save point remain the subsequent route.
+
+Existing evidence gives approximately 2.12 guest flip submissions per second
+over one sampled Idrial interval. An earlier forest sample spent 24.610 of
+30.414 seconds in CPU projective rasterization. These scoped measurements
+do not establish display FPS or the bottleneck in every tutorial phase.
+The [project status](STATUS.md) records the checkpoint scope.
+
+## Broader playability acceptance routes
+
+The [coverage matrix](GAMEPLAY_COVERAGE.md#phase6-coverage-matrix) tracks the broader routes. Use isolated saves, identified builds, and equivalent state milestones.
 
 1. **New Game and battle:** load the opening content without a hang; reach and
    finish the first battle with responsive commands, correct turn/result handling,
@@ -34,12 +59,7 @@ repeat checks and recorded regressions/deviations. Menu arrival is not completio
    Exercise repeated scene/battle/save transitions without hangs, state corruption
    or resource growth; track route coverage, not a blanket stability claim.
 
-Current evidence: preserved build reaches textured menu with historical listening
-confirmation; native menu input works in a separate muted build. New Game stalls
-with a relocated pending audio command and a captured high-frequency tone.
-Battles, exploration/progression and save/load are unverified. See
-[status](STATUS.md), [transition evidence](NEW_GAME_TRANSITION.md) and
-[input scope](CONTROLLER_BRINGUP.md). No fresh validation accompanied this plan.
+See the [December 13 status checkpoint](STATUS.md#december-13-2026-checkpoint--tutorial-to-eregion-exploration). The first encounter's starting party can differ from the xemu reference. The next encounter, save/load and audible diagnostic playback remain open.
 
 ## Research triage and implementation choices
 
@@ -85,7 +105,7 @@ repeating platform work; other projects remain comparative evidence.
 - The October shadow-reset recommendation is retained as a research option, not
   the automatic next task. Hardware validation is not a native playability gate.
 
-## Three bounded next tasks
+## Historical November 3 task plan
 
 November3 assessment: task1's initial contract/choice packet is available in
 [Audio-service decision](AUDIO_SERVICE_DECISION.md). Native resource/effects
@@ -112,3 +132,47 @@ next discriminating question, not a relocated ACK. Tasks2/3 remain pending.
 
 No runtime edits, worker execution, builds or new game/GPU tests were performed
 for this realignment. Historical evidence and prior decisions remain intact.
+
+### Open presentation defect — Eregion pre-intro world flash
+
+Track the brief sky-only world frame with a suspended character between the
+Eregion loading screen and the pre-rendered intro as non-retail behavior to
+investigate and resolve. The exact matching retail frame has yet to be
+captured in xemu. Compare the last loading frame through the first movie
+frame on the same New Game route, including actor visibility and callback
+ordering. The late party callback is a lead. Its link to this flash is
+unverified. Close this item after the transition matches the reference and
+the intro still plays. See [New Game transition evidence](NEW_GAME_TRANSITION.md).
+
+On the muted 2026-12-12 run, the user reported no visible pre-intro
+world flash. The trace from that run showed on-time callback
+installation. This is one favorable observation. The defect remains
+open pending repeat runs and a matched xemu transition.
+
+### Open timing observation — New Game response
+
+The user observed a visible delay between selecting New Game and the
+transition in the muted diagnostic comparison on 2026-12-12. The rest
+of the observed sequence looked good. Measure from accepted input to
+the first Eregion loading frame, then from that frame to the first intro
+frame, in the same route on native and windowed xemu. The user did not
+quantify the delay or attribute it to either toggle setting. The duration,
+reference difference, and cause remain unverified.
+
+### Open presentation performance issue — Eregion in-engine cinematic
+
+During the muted 2026-12-12 first-battle run, the user reported very low
+frame rate in the forest cinematic and estimated 1–10 FPS by eye. The
+scene still advanced. Measure distinct presented guest frames and host
+draw cost on this same route, then compare against a low-instrumentation
+build. The reported range is a visual estimate.
+
+### Open presentation defect — first-battle rendering
+
+The user reported incorrect gameplay rendering during the muted
+RegisterEvent retry on 2026-12-12. The native capture separately
+shows Berethor and the turn-order portraits while the initial
+command fields are blank and enemy models are absent from the
+visible camera. Compare the first command-ready view and the same
+attack/target camera in xemu before deciding whether the mismatch
+comes from submitted draws, camera state, or renderer output.

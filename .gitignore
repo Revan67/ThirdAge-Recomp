@@ -6,6 +6,13 @@ game_files/
 dump/
 extracted/
 
+# Local Xbox SDKs and toolkits
+xbox-sdks/
+xbox-sdk/
+xbox_sdk/
+xdk/
+sdks/
+
 # Generated recompilation and analysis output
 build/
 build-dsp-research/
