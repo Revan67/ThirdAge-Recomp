@@ -1,5 +1,5 @@
 import unittest
-from observe_dsp_command import resolve_owned, read_scratch, requested_spans
+from observe_dsp_command import resolve_owned, read_scratch, requested_spans, scratch_segments
 import struct
 
 
@@ -30,6 +30,14 @@ class OwnershipTests(unittest.TestCase):
         blob = read_scratch(read, records, [0x2000, 0, 0x8000, 0], 4092, 8)
         self.assertEqual(seen, [(0x10ffc, 1), (0x90000, 1)])
         self.assertEqual(struct.unpack('<2I', blob), (0x10ffc, 0x90000))
+
+    def test_descriptor_map_tracks_cross_page_ownership(self):
+        records = [(0x10000, 0x2000, 4096, 1), (0x90000, 0x8000, 4096, 1)]
+        mapping = list(scratch_segments(records, [0x2000, 0, 0x8000, 0], 4092, 8))
+        self.assertEqual([(m['sge_index'], m['sge_words'], m['physical'],
+                           m['virtual'], m['owner_index'], m['bytes']) for m in mapping],
+                         [(0, [0x2000, 0], 0x2ffc, 0x10ffc, 0, 4),
+                          (1, [0x8000, 0], 0x8000, 0x90000, 1, 4)])
 
     def test_unknown_sge_and_excessive_extent_rejected(self):
         for entries, offset, length in (([0x2000, 1], 0, 4), ([0, 0], 0, 4),

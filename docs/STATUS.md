@@ -1,5 +1,36 @@
 # Project status
 
+## Active work — Direct3D 12 and tutorial frame pacing
+
+The separate muted D3D12 diagnostic reached zero HP and opened Idrial's movie.
+The Wraith confrontation missed the 33.33 ms budget in all 105 measured intervals.
+Attack ready missed it in 20 of 1,096 intervals. The guest clock tracked wall
+time in those samples. Individual animation tracks remain unverified.
+See [D3D12 measurements](../research/d3d12/README.md) for comparison errors,
+remaining visual differences and timing details. The exploration checkpoint
+below was measured separately.
+
+## December 21, 2026 checkpoint — USB controller through playable Eregion
+
+**Observed implementation result.** The muted separate gameplay build accepted
+physical USB-path input for New Game and Berethor's Attack. Forest terrain
+was visible during the opening and first battle. After 0 HP, the launcher
+started its separate 15-minute timer on opening e1c1idri.vid. Idrial's scene
+finished, tutorial prompts cleared, the quest journal updated and Berethor
+ran and turned on the forest path. Combat input was delayed. Audio and save
+persistence were outside this test.
+
+Local evidence and verified executable and launcher copies are under
+`dump/analysis/usb-gameplay-930lqyo_` (copies in `checkpoint/`).
+The launcher `research/run_usb_gameplay.py` uses the isolated
+`shared-entry-party-trace` build. The copied script references the project
+layout and must run from its original project location. The candidate
+includes local runtime and generated changes beyond HEAD ecada8d8,
+XboxRecomp d6c032e1. Gameplay executable SHA-256
+`D2C2A7E4D2EBDBBDCACD8F3EE85F91E29E85666AC629B81A5CE090E1D0129860`.
+Both preserved playback hashes matched. Keep this software-rendered
+checkpoint as the comparison for future GPU work.
+
 ## December 13, 2026 checkpoint — Tutorial to Eregion exploration
 
 **Observed in the muted native diagnostic.** New Game reached the first

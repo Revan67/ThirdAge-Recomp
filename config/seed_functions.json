@@ -26,5 +26,33 @@
  {
   "start": "0x0023EAC7",
   "note": "Runtime-unresolved post-configuration controller class callback (controller-mixed-1792291341681518800). Independent entry after ret 8 at 0x23EAC4; returns ret 4 at 0x23EC18 and constructs original XID request 0x4200."
+ },
+ {
+  "start": "0x000851B6",
+  "note": "Original XBE tail jumps from 0x000858CC and 0x00085902 to the one-pop x87 exit. Entry 0x000851B4 performs an additional pop before this suffix."
+ },
+ {
+  "start": "0x000810A8",
+  "note": "Original XBE branches from 0x00081098 and 0x000810DB to the shared SEH exit. The pinned lift carries the active frame through the epilogue and ret 16."
+ },
+ {
+  "start": "0x0023AD51",
+  "note": "SDK 5849 xapilib MU_RemoveDevice. Original XBE matches the 53-byte COFF body outside relocations and returns at 0x0023AD83 with RET 4."
+ },
+ {
+  "start": "0x0023E062",
+  "note": "SDK 5849 xapilib XID_ProcessGamepadData. Verified 82-byte body ends at 0x0023E0B4 and tail-jumps to XAutoPowerDownResetTimer at 0x0003909C."
+ },
+ {
+  "start": "0x0023E0B4",
+  "note": "SDK 5849 xapilib XID_ProcessIRRemoteData. Verified 36-byte body ends at 0x0023E0D8 with a tail jump to XAutoPowerDownResetTimer at 0x0003909C."
+ },
+ {
+  "start": "0x0023E4A8",
+  "note": "SDK 5849 xapilib XID_RemoveDevice. Original XBE matches the 59-byte COFF body outside relocations and returns at 0x0023E4E0 with RET 4."
+ },
+ {
+  "start": "0x0023FE0A",
+  "note": "SDK 5849 xapilib USBHUB_AddDevice. Original XBE matches the 226-byte COFF body outside relocations and returns at 0x0023FEE9 with RET 4."
  }
 ]

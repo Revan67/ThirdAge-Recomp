@@ -300,11 +300,21 @@ int main(int argc, char **argv)
         {0x1000, table, sizeof(table), false},
         {0x01708000, scratch, sizeof(scratch), false},
     };
+    const TaAudioGpBinding binding = {
+        .generation = 1, .table_allocation = 1, .scratch_allocation = 2,
+        .owner = 0x81708810, .table = bindings[0].physical,
+        .scratch = bindings[1].physical, .scratch_size = sizeof(scratch), .max_sge = 3,
+    };
+    TaAudioGpPreparedLoad prepared = {0};
     TaAudioResource loaded = {0};
-    require(ta_audio_new_session(&loaded, 1, 0x81708810), "Cannot bind New Game fixture");
-    require(ta_audio_stage_gp_load(&loaded, 1, 0x81708810, resolve_scratch,
-                                   bindings, 0x1000, 3) == TA_AUDIO_STAGED,
-            "Cannot stage captured command 3");
+    require(ta_audio_prepare_bound_gp_load(&prepared, &binding, &binding,
+                                           resolve_scratch, bindings) == TA_AUDIO_STAGED,
+            "Cannot prepare captured command 3");
+    require(ta_audio_install_bound_gp_load(&loaded, &prepared, &binding,
+                                           resolve_scratch, bindings) == TA_AUDIO_STAGED,
+            "Cannot install captured command 3");
+    require(!memcmp(scratch + 0x800, header, sizeof(header)),
+            "Host installation altered the private command header");
     compare_state(boot, &loaded, 2, 0x51b, initialized_x, argc >= 5 ? pool : NULL, false, NULL);
     if (argc >= 5) {
         /* Synthetic format-2 input at the first descriptor's source. */
@@ -320,11 +330,11 @@ int main(int argc, char **argv)
         uint8_t update[0x84 * 4];
         read_capture(argv[4], pool, sizeof(pool));
         read_capture(argv[5], update, sizeof(update));
-        puts("Replaying with the captured xemu update before the second frame");
+        puts("Replaying with the supplied captured update before the second frame");
         compare_state(boot, &loaded, 2, 0x51b, initialized_x, pool, true, update);
         read_capture(argv[4], pool, sizeof(pool));
         pool[0x5b23] ^= 0x40;
-        puts("Replaying with the captured xemu update and a marked scratch sample");
+        puts("Replaying with the supplied captured update and a marked scratch sample");
         compare_state(boot, &loaded, 2, 0x51b, initialized_x, pool, true, update);
     }
     compare_state(boot, &loaded, 7, 0x5d8, initialized_x, NULL, false, NULL);

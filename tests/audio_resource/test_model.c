@@ -104,7 +104,8 @@ int main(int argc,char **argv)
         CHECK(!ferror(f)&&fgetc(f)==EOF);CHECK(fclose(f)==0);
         const uint32_t owners[] = {0x804d0810, 0x81708810};
         const uint8_t entries[2][8] = {{0,0,0x4d,0}, {0,0x80,0x70,1}};
-        uint8_t table[32] = {0}, backing[2][0x4000] = {{0}};
+        /* Table capacity and contiguous scratch extent from the New Game capture. */
+        uint8_t table[0x1060] = {0}, backing[2][0xc000] = {{0}};
         uint8_t *slots[] = {backing[0] + 0x810, backing[1] + 0x810};
         CHECK(pn <= sizeof(backing[0]) - 0x818);
         CHECK(h[2] <= sizeof(backing[0]) && rn <= sizeof(backing[0]) - h[2]);
@@ -121,7 +122,7 @@ int main(int argc,char **argv)
             memcpy(backing[i] + 0x800, hb, sizeof(hb));
             memcpy(backing[i] + 0x818, pb, pn);
             memcpy(backing[i] + h[2], rb, rn);
-            for (unsigned page = 0; page < 4; ++page) {
+            for (unsigned page = 0; page < sizeof(backing[i]) / 4096; ++page) {
                 uint32_t physical = bindings[i + 1].physical + page * 0x1000;
                 for (unsigned byte = 0; byte < 4; ++byte)
                     table[page*8 + byte] = (uint8_t)(physical >> (byte*8));
@@ -138,10 +139,76 @@ int main(int argc,char **argv)
             CHECK(ta_audio_stage_gp_load(&s,generation,owners[i],resolve_fixture,
                                          bindings,0x1000,2)==TA_AUDIO_INVALID);
             CHECK(!memcmp(&before,&s,sizeof(s)) && slots[i][0] == 3);
-            CHECK(ta_audio_stage_gp_load(&s,generation,owners[i],resolve_fixture,
-                                         bindings,0x1000,3)==TA_AUDIO_STAGED);
+            TaAudioGpBinding binding = {
+                generation, 1, 2, owners[i], 0x1000,
+                bindings[i + 1].physical, sizeof(backing[i]), 523,
+            };
+            TaAudioGpBinding recycled = binding;
+            ++recycled.scratch_allocation;
+            CHECK(ta_audio_stage_bound_gp_load(&s,&binding,&recycled,resolve_fixture,
+                                               bindings)==TA_AUDIO_STALE);
+            CHECK(!memcmp(&before,&s,sizeof(s)));
+            uint8_t saved_entry[8];
+            recycled = binding;
+            ++recycled.table_allocation;
+            CHECK(ta_audio_stage_bound_gp_load(&s,&binding,&recycled,resolve_fixture,
+                                               bindings)==TA_AUDIO_STALE);
+            recycled = binding;
+            ++recycled.generation;
+            CHECK(ta_audio_stage_bound_gp_load(&s,&binding,&recycled,resolve_fixture,
+                                               bindings)==TA_AUDIO_STALE);
+            TaAudioGpBinding short_table = binding;
+            short_table.max_sge = 2;
+            CHECK(ta_audio_stage_bound_gp_load(&s,&short_table,&short_table,resolve_fixture,
+                                               bindings)==TA_AUDIO_INVALID);
+            /* Byte 7 of entry 3 is outside the physical address word. */
+            table[3 * 8 + 7] = 1;
+            CHECK(ta_audio_stage_bound_gp_load(&s,&binding,&binding,resolve_fixture,
+                                               bindings)==TA_AUDIO_INVALID);
+            table[3 * 8 + 7] = 0;
+            CHECK(!memcmp(&before,&s,sizeof(s)));
+            CHECK(slots[0][0] == 3 && slots[1][0] == 3);
+            memcpy(saved_entry, table + 8, sizeof(saved_entry));
+            memcpy(table + 8, entries[1-i], sizeof(saved_entry));
+            CHECK(ta_audio_stage_bound_gp_load(&s,&binding,&binding,resolve_fixture,
+                                               bindings)==TA_AUDIO_INVALID);
+            CHECK(!memcmp(&before,&s,sizeof(s)));
+            CHECK(slots[0][0] == 3 && slots[1][0] == 3);
+            memcpy(table + 8, saved_entry, sizeof(saved_entry));
+            CHECK(ta_audio_stage_bound_gp_load(&s,&binding,&binding,resolve_fixture,
+                                               bindings)==TA_AUDIO_STAGED);
             for(uint32_t j=0;j<h[1];++j)CHECK(s.program[0x171+j]==ta_audio_word(pb+j*4));
             for(uint32_t j=0;j<h[3];++j)CHECK(s.x[0x80+h[0]+j]==ta_audio_word(rb+j*4));
+            TaAudioGpPreparedLoad prepared = {0};
+            CHECK(ta_audio_prepare_bound_gp_load(&prepared,&binding,&binding,
+                                                  resolve_fixture,bindings)==TA_AUDIO_STAGED);
+            TaAudioResource installed = {0};
+            recycled = binding;
+            ++recycled.generation;
+            CHECK(ta_audio_install_bound_gp_load(&installed,&prepared,&recycled,
+                                                  resolve_fixture,bindings)==TA_AUDIO_STALE);
+            recycled = binding;
+            ++recycled.scratch_allocation;
+            CHECK(ta_audio_install_bound_gp_load(&installed,&prepared,&recycled,
+                                                  resolve_fixture,bindings)==TA_AUDIO_STALE);
+            backing[i][h[2]] ^= 1;
+            CHECK(ta_audio_install_bound_gp_load(&installed,&prepared,&binding,
+                                                  resolve_fixture,bindings)==TA_AUDIO_STALE);
+            backing[i][h[2]] ^= 1;
+            table[3 * 8 + 7] = 1;
+            CHECK(ta_audio_install_bound_gp_load(&installed,&prepared,&binding,
+                                                  resolve_fixture,bindings)==TA_AUDIO_INVALID);
+            table[3 * 8 + 7] = 0;
+            CHECK(!installed.loaded && !installed.program[0x171] && !installed.x[0x80]);
+            CHECK(slots[0][0] == 3 && slots[1][0] == 3);
+            CHECK(ta_audio_install_bound_gp_load(&installed,&prepared,&binding,
+                                                  resolve_fixture,bindings)==TA_AUDIO_STAGED);
+            CHECK(ta_audio_install_bound_gp_load(&installed,&prepared,&binding,
+                                                  resolve_fixture,bindings)==TA_AUDIO_STALE);
+            CHECK(installed.loaded && installed.generation == generation &&
+                  installed.owner == owners[i] && installed.program[0x171] == s.program[0x171] &&
+                  installed.x[0x80] == s.x[0x80]);
+            CHECK(slots[0][0] == 3 && slots[1][0] == 3);
             CHECK(current.command == 3);
             CommandSlot remapped = {generation + 1, owners[1-i], 3};
             CHECK(!fixture_writeback(&s,&remapped,generation,owners[i]));

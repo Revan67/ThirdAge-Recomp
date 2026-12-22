@@ -338,3 +338,25 @@ https://github.com/xemu-project/xemu/blob/f9b14039e5bb56ae2d8f028e31e7cc19f13f7e
 Next: extend entry-point-aware GP/EP xrefs to every B0-B3 access, follow consumers
 outside the inspected loop, and cross-check questionable instructions against
 the toolkit and NXP manual. Do not force counter values or bypass initialization.
+
+### GP image comparison for a joined replay
+
+Compared the retained 8 KiB standalone GP dump and the pre-ACK shadow
+bundle PRAM by padded word, then compared both to the shadow bundle's
+scratch at the corresponding byte offsets. P:000..1FF matches across
+both images and the first 0x800 scratch bytes. Every shadow PRAM word
+at P:200..7FF is zero. The standalone dump has 1,367 nonzero words
+there, of which 1,337 match contemporaneous low scratch at the same
+offset after masking padding (1,486 total matches including zeros).
+At P:200..203 the standalone words are 32/4E0/1C60/84, the shape of
+a command-2 update header; the shadow's live scratch at offset 800
+contains the different pending command-3 header.
+
+The shadow capture copies the runtime's PRAM storage, whose bootstrap
+transport reads padded words from scratch offset zero at reset release.
+That explains why scratch-like words in the standalone image are not
+evidence of separately executed firmware. These comparisons do not
+identify the standalone dump's exact capture moment or establish the
+relocated New Game reset image. A command-to-effects replay can pin the
+resident range independently of the command payload, while any claim
+covering the entire relocated initial PRAM still needs a paired dump.

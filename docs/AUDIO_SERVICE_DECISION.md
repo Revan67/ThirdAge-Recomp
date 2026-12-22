@@ -108,3 +108,23 @@ ACK/passthrough removal, native runtime edits, workers, captures or GPU tests.
 Original hardware fidelity is not a project acceptance condition. The historical
 3–7-day candidate estimate remains provisional: effects feasibility is not yet
 established, so this packet does not substantiate that schedule.
+
+## December 3 implementation seam audit
+
+The pinned live runtime has no persistent DspExec state to receive a
+validated load. apu_dsp.c allocates a private VM only for the optional
+bootstrap diagnostic, copies PRAM, steps it with no peripheral callbacks,
+and destroys it. The live frame function uses compatibility ACK and
+mixdown. The isolated native staging model likewise has no production
+caller. The publishing-thread shadow proves captured data reaches private
+staging, so neither data discovery nor selecting an output backend is
+the first missing operation.
+
+Do not use gp_bootstrap_loads as a request/allocation generation. The
+bootstrap transport increments it only while below two, and the VP
+diagnostics use the saturated count as a trace filter. Later resets
+cannot be distinguished by that field. A persistent original-code or
+native service needs an explicit lifetime identity and owned installed
+state, with command-2 updates tied to that same state. The candidate
+decision still requires joined offline command-to-effects evidence and
+a concurrency test before connecting live writeback.

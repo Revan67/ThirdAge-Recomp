@@ -1565,3 +1565,15 @@ The game scene files `Data/Game/e98c/e98c03.scx` and `.sas` exist in the local
 dump; the private dump must not be committed. Game runs for investigation
 should use a hidden window and a watchdog. Closing a user-visible window must
 not trigger any automatic relaunch.
+
+### Main menu color comparison — December 3, 2026
+
+**OBSERVED / IMPLEMENTATION / TEST RESULT:** The user reports a color
+difference between the native menu and xemu, consistent with an earlier
+report about the New Game highlight. The supplied xemu v0.8.136 Debug
+screenshot shows New Game selected in pale gold, with Load Game and More
+in cool white against the blue background. This screenshot establishes the
+xemu appearance. A matched native capture at the same selection is still
+needed to distinguish a highlight-specific discrepancy from a wider
+compositing or output-color difference. Keep this as a presentation issue.
+The Eregion wait has separate evidence of a pending DSP command 2.

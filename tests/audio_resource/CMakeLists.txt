@@ -14,3 +14,12 @@ target_link_libraries(audio_effect_state_test PRIVATE xbox_dsp_interpreter)
 add_executable(save_flush_test test_save_flush.c)
 target_include_directories(save_flush_test PRIVATE ../../vendor/xboxrecomp/src/kernel ../../vendor/xboxrecomp/src)
 add_test(NAME save_flush_test COMMAND save_flush_test)
+
+add_executable(audio_joined_test test_joined.c)
+target_include_directories(audio_joined_test PRIVATE ../../src ../../vendor/xboxrecomp/src/apu
+    ../../vendor/xboxrecomp/tests/dsp_interpreter)
+target_link_libraries(audio_joined_test PRIVATE xbox_dsp_interpreter)
+
+add_executable(audio_gp_writer_guard_test test_gp_writer_guard.c)
+target_include_directories(audio_gp_writer_guard_test PRIVATE ../../research)
+add_test(NAME audio_gp_writer_guard_test COMMAND audio_gp_writer_guard_test)

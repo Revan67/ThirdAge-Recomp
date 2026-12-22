@@ -477,3 +477,164 @@ The fixture deliberately uses supported 5BE0/5BE2 controls, not original
 execution, loaded-effects correctness, real latency, or hardware interrupts.
 No production runtime behavior changed. The public DSP wiki fetch timed out;
 no missing documentation was treated as evidence that bit 9 can be ignored.
+
+## Command-3 synchronization follow-up
+
+The retail XBE original thunk words at 241B54 and 241A60 are 800000A0
+and 800000A1. They resolve to KfRaiseIrql and KfLowerIrql. The original
+21C410 raises to level 2 when the observed guest level is below 2;
+21C432 restores the saved level when the helper raised it. This pair
+brackets the reset call 23B8F in the 21EBF2 path. The Windows bridge
+updates a thread-local level in kernel_hal.c. It does not exclude the
+separate bridge timer thread, whose vector delivery takes a vector lock
+after the device poll releases its device lock. The guest IRQL branch
+therefore cannot supply cross-thread exclusion for a live load lease.
+
+A second static teardown entry, 223B74, calls 2237A5 directly and may
+then free the containing object. The 2237A5 body destroys children,
+walks the allocation records, conditionally frees each owned address
+and clears its VA, PA and length. There is no GP reset in those two
+recovered bodies. This is static evidence that invalidation coverage
+must account for teardown independently of a GP reset signal. Live
+reachability of that second entry during the New Game route and
+protection inherited from its indirect caller remain open.
+
+The contiguous allocator is a monotonic arena, but its mapped bytes
+outlive the allocation records. Addressability cannot distinguish an
+active command from a stale request. The contiguous command staging
+path needs a synchronized record-and-table lifetime, whereas sustained
+effects also needs the separately managed recyclable pool. No runtime
+change or new test run accompanied this audit.
+
+### Vector-5 deferred work boundary
+
+The retail thunks at 241A88, 241AF4 and 241BA4 are ordinals
+107, 119 and 153 (KeInitializeDpc, KeInsertQueueDpc and
+KeSynchronizeExecution). Original 21F57A initializes object+4C8
+with callback 21F38E; the vector-5 ISR queues that object on
+status bit 0x40. Callback 21F38E enters 21F2F2, which uses
+KeSynchronizeExecution to run 21EE2F with interrupt object 2252E8.
+The synchronized routine exchanges pending bits at object+4B8
+and accumulates them at object+4C0. The subsequent 21EDB6 service
+and +4C0 clear execute after the synchronization call returns.
+
+The bridge releases the queue lock before invoking the callback
+and acquires the vector lock only around the synchronize routine.
+The direct ISR append branch remains covered by the vector lock.
+Taking that lock does not exclude the entire DPC. The inspected
+callback tag/path establishes lock scope but does not establish
+a DPC mutation of the four command-load entries or a live race.
+
+### GP table capacity and published limit
+
+Original GP setup passes the reserve argument 0x204 to 222CD5.
+With the observed table allocation size 0x1060, the function
+derives 524 entries, starts its fill at index zero, and writes
+the limit as total minus reserve (8 at this initial setup).
+222D88 starts subsequent writes at the previous total minus reserve,
+decreases the reserve by the number of entries it installs, and
+publishes the resulting total minus reserve. 222E02 uses the
+same base index and adds the grown pool length shifted right by 12
+to compute its limit publication. Applying this expression to the
+captured relocated object (524 total, 512 reserve, pool size 0x5D000)
+predicts register value 105 (0x69). This value was observed in the
+separate startup pre-ACK bundle. The relocated publishing-thread trace
+did not capture the register, so 105 remains derived for that run.
+A table capacity of 524 and a fixture limit of 523 do not establish
+that the guest mapped that many entries.
+
+The key base-page writer is the initialization loop 222D30..222D58.
+For the captured object, append and growth begin after those first
+four pages. The DPC portion outside the vector lock calls 21EDB6,
+which includes indirect notification callbacks. The inspected direct
+instructions provide no evidence that this DPC overwrote the base
+pages. Indirect callback coverage and concurrent reinitialization
+remain separate from that scoped observation.
+
+### Command slot publication and host synchronization
+
+The lift stores command 3 and polls it via MEM32, which is a volatile
+dword access through XBOX_PTR. The existing startup compatibility handler
+uses a plain uint32_t pointer based on ram_ptr and clears a nonzero
+word. The runtime's SG resolver instead starts from dsp_memory, set
+to the contiguous bank separately. The old pre-ACK bundle has a
+pointer-identity check for its sampled startup command. The relocated
+service still needs a matching active owner and lifetime before choosing
+either view as its publication address. Volatile polling keeps the guest
+read explicit but supplies no allocation lease or command generation.
+
+For subsequent implementation, test publication after runnable state
+installation and verify the poll sees completion. A conditional store on
+the word value alone cannot distinguish two requests that both use the
+value 3 and the same reused address. Require a request identity under the
+same serialization as teardown, and test rejection of stale generations
+without changing the new slot. A synchronous publishing-thread prototype
+can simplify the write-to-poll ordering, but must still validate shared
+mapping lifetime against the separate timer/APU threads.
+
+The publishing-thread New Game probe directly read GPSADDR=01714000
+and GPSMAXSGE=105, matching record 13 and the limit derived above.
+It re-read both registers after payload and descriptor comparison.
+The matching snapshot staged 1,248 program and 1,656 resource words.
+This replaces the prior inference for this run with measured values,
+but individual reads are not a coherent lock-held transaction. The
+muted process was stopped after the result. No guest writeback.
+
+The opt-in lock-held snapshot repeated the relocated New Game test.
+Under the APU device lock, it verified bootstrap state, GP table base
+and limit, and the four load SGEs. The DSP resolver's scratch source
+was the same host pointer as the CPU's contiguous view. Reading all
+11,640 bytes via scatter/gather under that lock matched the publishing
+thread's separate copy, and shadow staging succeeded. Both temporary
+source overlays were restored after linking and the launcher stopped
+the muted game after capture. The device lock does not serialize
+guest direct record/table writes or pin those allocations. No
+command completion was published.
+
+The runtime now tracks a GP mapping epoch under the APU lock. GP reset
+and bootstrap, GP table address/limit stores, device reset, and replacing
+DSP backing advance it. EP-only reset/bootstrap and a repeated GP reset
+release without a new edge do not advance it. The DSP memory regression
+exercises these device operations and passes 277,162 Release checks.
+The separate publication probe can report the epoch from its lock-held
+snapshot; its gameplay build compiled and the temporary overlays were
+restored. The epoch tracks device-side invalidation only. Guest record
+teardown and direct descriptor rewrites still require separate lifetime
+and request identity checks. No live test or completion accompanied
+this change; the preserved playback hash matches its checkpoint.
+
+A muted publishing-thread run validated the device epoch before and
+after private staging. Both locked snapshots reported epoch 18 at slot
+81708810 and returned the same 11,640 request bytes through the same
+four SGEs. Allocation records also matched the original read. The
+diagnostic would return STALE if the snapshots differed. This run
+exercised the accepted path only. It stopped after logging the result.
+The gap between the locked snapshots allows concurrent guest writers;
+this evidence does not let a live caller keep the guest mapping valid
+through installation or writeback.
+
+The locked New Game diagnostic now brackets six recovered guest mapping
+routines (22369D, 223917, 2237A5, 222CD5, 222D88 and 222E02) with
+nonblocking atomic writer accounting. The low half of the sampled
+stamp counts active writers; the high half advances on entry and exit.
+Private staging is rejected if either bracket is busy or the stamp
+changes. The muted run observed 5A completed boundaries, no active
+writer at either sample, and an unchanged device epoch of 18. The
+build then reported successful shadow staging and the launcher stopped
+the game. This establishes a stable measured interval for the
+instrumented routines. Untraced writers and the interval after the
+last check are outside this observation. No guest writeback or new
+locking policy was introduced.
+
+The opt-in diagnostic now acquires the APU lock first, then tries one
+atomic guest-writer reservation against the prepared stamp. It refuses
+an active or changed stamp. The tracked guest writers cannot enter
+during the reserved copy. The fixed-size final copy uses the validated
+contiguous host address; it does not allocate, log or call guest code
+while reserved. The isolated guard tests cover nested writers, stale
+stamp rejection, exclusion and release. The muted New Game run also
+passed the reserved recheck at epoch 18 and writer stamp 5A. Its
+owned process stopped after the result, and temporary source overlays
+were removed. Guest record comparison after release is still an
+observation, and the guard does not cover guest writers outside the
+six wrappers. No live image install or completion is connected.

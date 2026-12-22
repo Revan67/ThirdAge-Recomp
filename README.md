@@ -1,6 +1,7 @@
 # The Lord of the Rings: The Third Age — Recomp
 
 [![Local milestone](https://img.shields.io/badge/local%20diagnostic-Eregion%20movement%20%28muted%29-blue)](docs/STATUS.md)
+[![Direct3D 12](https://img.shields.io/badge/D3D12-active%20development-blue)](research/d3d12/README.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows)](https://github.com/Revan67/ThirdAge-Recomp)
 [![Original hardware](https://img.shields.io/badge/original%20hardware-Xbox-107C10?logo=xbox)](https://en.wikipedia.org/wiki/Xbox_(console))
 [![Language](https://img.shields.io/github/languages/top/Revan67/ThirdAge-Recomp)](https://github.com/Revan67/ThirdAge-Recomp)
@@ -54,6 +55,19 @@ local regression results.
   sample delivery, mixer advancement, IRQ status, voice-table backing and
   audio-thread lifecycle.
 
+## Direct3D 12 development
+
+We are actively building a **D3D12 renderer for Windows**. The separate gameplay
+build runs supported forest, battle and attack effects on the GPU. Other draws
+still use the software renderer, which also serves as our accuracy reference.
+The preserved playback build remains separate.
+
+Our target is a steady **30 FPS** through the tutorial. In one muted diagnostic
+run, the Attack menu averaged 34.25 FPS, but the Wraith confrontation averaged
+17.73 FPS. Frame pacing, camera differences and selection effects remain open.
+See the [renderer notes and measurements](research/d3d12/README.md) for the
+test conditions and limitations.
+
 The next milestone is **tutorial rendering and frame pacing**. The active pass
 covers the forest scenes, first-battle camera and selection ring, and Idrial's
 cinematic through the Adventure Mode handoff. The [playability roadmap](docs/PLAYABILITY_ROADMAP.md)
@@ -73,6 +87,7 @@ records the validation criteria.
 
 | Path | Purpose |
 | --- | --- |
+| `research/d3d12/` | Experimental live renderer, replay tools and frame comparisons |
 | `src/` | Game-specific host entry point and manual recompilation overrides |
 | `config/` | Validated analysis seeds |
 | `docs/` | Intake notes and technical findings |

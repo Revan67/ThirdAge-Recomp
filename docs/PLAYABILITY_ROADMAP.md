@@ -1,5 +1,10 @@
 # Native Windows playability roadmap
 
+**Current rendering priority.** Compare completed D3D12 tutorial frames with
+software output and xemu references, then verify consistent 33.33 ms frame
+delivery and animation timing through battle and the return to exploration.
+[Measurements](../research/d3d12/README.md) cover selected windows only.
+
 Decision date: 2026-11-02. Planning realignment, not a new implementation result.
 Inherits canonical GAME_RECOMP_PROFILE v1.2. The deliverable is the original
 game playable as native compiled Windows code using legally supplied original

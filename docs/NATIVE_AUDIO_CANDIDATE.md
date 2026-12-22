@@ -417,3 +417,433 @@ isolated resource component, not a game candidate or validation pass. Muted
 startup/New Game/opening-battle testing is deferred until the missing processing
 and integration are ready and user availability is confirmed. No listening test,
 gate removal, commit or push. Do not advertise this increment as unblocking play.
+
+## Matched New Game follow-up
+
+The muted pinned-runtime capture in the transition notes observed command 3 at
+relocated VA `0x81708810` and matched the earlier watchdog signature. The
+startup compatibility handler still targets `0x804D0810`. The production
+runtime has no caller for `ta_audio_stage_gp_load`. Its owner and generation
+checks compare values supplied by the caller. Its scatter/gather reads assume
+that the caller keeps the mapping stable. Neither the fixture writeback nor an
+external observer supplies that guarantee in the live runtime.
+
+Release rerun with the private New Game captures passed 5,920 staging and
+ordering checks covering both owners. The original-code offline effects test
+with captured pool and xemu command 2 also passed, servicing 135 descriptors
+across three frames on the reported replay. These results cover private copies.
+The preserved playback SHA-256 still matches the documented reference.
+
+Next implementation boundary is a bounded host-side owner token tied to
+allocation and GP table lifetime. Invalidate it on reset, remap and reuse,
+and validate the request and all source mappings under serialization before
+accepting a staged result. Exercise that boundary without guest writeback
+first. The existing page-lock import is a stub and cannot act as a lease.
+Keep capture files local and require an implemented effects/completion path
+before publishing success into guest memory.
+
+The isolated contiguous-scratch staging helper now validates the request against
+an active binding containing separate table and scratch allocation IDs. It
+checks each accessed descriptor against the bound page and rejects replacement
+of a middle page before staged state changes. Release passed 5,930 checks with
+the captured payload for both owners, including reuse of the same address under
+a different allocation ID. This helper assumes serialized access and a caller
+that holds the allocations alive. The live runtime does not yet supply either.
+
+The fixture now uses the observed `0x1060` table allocation and `0xC000`
+contiguous scratch extent. Its synthetic inclusive table limit is 523, derived
+from capacity, not a captured register value. Release still passes all 5,930
+checks. The original `222D64` sequence publishes GP scratch address and limit
+in separate stores after filling entries. The command-3 publication at
+`21E8AC` is a later boundary where the request can be correlated with both
+allocation records. For live evidence, observe that point on the publishing
+thread and capture both allocation identities and all load descriptors before
+attempting an asynchronous lease or any completion. Appended effects pages
+have a different owner and stay outside this contiguous-load fixture.
+
+The isolated binding now matches the observer in requiring a zero second
+descriptor word for this captured profile. Release passed 5,942 checks with
+the captured payload. Added cases reject table allocation reuse, an invalidated
+generation, a shortened table, and a nonzero second word on the last required
+page without changing staged state or either command slot.
+
+The opt-in publishing-thread probe recorded both command-3 publications.
+Startup slot was 804D0810 with table 804DC000. The relocated slot was
+81708810 with table 81714000. Each publication used its own 0xC000 scratch
+allocation and a 0x1060 table, with the first four descriptors mapping
+consecutive scratch pages and zero second words. These are observations at
+publication and do not provide a lifetime lease or a completion result.
+
+The muted publishing-thread shadow run accepted the relocated command-3
+snapshot at 81708810 and staged 1,248 program words and 1,656 resource words
+in private host state. The probe compared two reads of the bounded sources
+and checked the four descriptors and allocation records around the capture.
+The launcher stopped the process after the staging result. No guest completion
+was published, no DSP effects executed in this probe, and equal reads do not
+establish a lease. The next useful check is whether the existing offline
+effects replay accepts the publishing-time bytes without substituted inputs.
+
+## Captured-input comparison
+
+Seven stored relocated command-3 captures have byte-identical headers,
+programs and resources within each artifact type. The two stored full
+effects-pool captures also match byte for byte. The publication-time shadow
+run logged counts and equality between two in-process reads. It did not retain
+payload bytes or digests, so the seven-way comparison does not include it.
+
+The existing Release effects replay passed using program, resource and full
+pool from one captured relocated request, without an external command-2 file.
+In the initial unmodified-pool case the replay serviced 45 descriptors per
+frame for three frames and changed zero pool bytes. The marked-sample and
+synthetic update cases are separate runs within the same harness. The harness
+preloads P and X, selects a diagnostic entry and supplies flags, so this pass
+does not exercise the command-3 boot-to-writeback path.
+
+The separate original GP command shadow establishes local X4 clear and reverse
+writeback to private scratch before the effects call. A live replacement still
+needs to install runnable state and publish the result to the current owner.
+Sustained effects processing remains a separate runtime requirement. The next
+trace can retrieve the bytes with the existing read-only relocated capture
+mode. A byte-exact comparison at publication itself needs the probe to record
+digests and is deferred pending approval to code.
+
+## Investigation backlog and command return contract
+
+The existing startup shadow manifest identifies the scratch capture as a
+window relative to scratch offset zero. Reading its six dwords at offset
+0x800 and the same offset in the corresponding private low-after image
+shows:
+  before: 00000000 000004E0 00001B98 00000678 00000003 00000000
+  after:  00000000 000004E0 00001B98 00000678 00000000 00000000
+This compares the actual replay artifacts. The original reverse DMA writes
+six words, with only the command word changed in this sample. In original
+CPU control flow the wait at 21E8AE polls only the command word. After it
+clears, 21E8B3 returns zero. Caller 21E9B4 checks the sign before optionally
+returning object+20 and copying six shared dwords from its CPU-side source.
+This supports treating command clear as the final publication of an installed
+load, while preserving the six-word transfer semantics if the original DMA
+lane is used. The observed lane is startup shadow, not relocated live execution.
+
+Open investigation queue, ordered by the New Game blocker:
+
+1. Correlate raw relocated command-3 bytes with publication. Seven retained
+   relocated captures match. The latest exact publication shadow proves
+   consistent reads and staged counts only. A publication probe digest needs
+   a code change. Existing attach-only captures can corroborate pending bytes
+   during a user-driven run without edits.
+2. Verify a joined offline command-to-effects path. Existing startup replay
+   performs original private writeback. The separate relocated effects harness
+   begins with preloaded P/X and a diagnostic entry. Connecting those evidence
+   lanes without substituting state requires an offline harness change.
+3. Establish lifetime and serialization for the live installation plus final
+   publication. Audit now covers independent record teardown, thread-local
+   IRQL, vector delivery and the runtime arena. Live enforcement remains open.
+4. Verify post-load command 2, sustained effects, FIFO or native output and
+   audio/video timing using matched gameplay milestones. The current fallback
+   is the playback reference. Full hardware fidelity remains a separate lane.
+
+### Post-load update replay comparison
+
+The retained xemu trace records three command-2 publisher hits, with two
+distinct payload hashes. The later relocated hit at 64.748 s matches the
+first startup payload (a5402666 prefix); a second startup hit has distinct
+bytes (33e505c7 prefix). At all three hits the prepared header specifies the
+same source 1C60, displacement 32 and count 84. The source begins C8 bytes
+into the resource loaded by command 3. The relocated update differs from
+the corresponding original load bytes in 56 of 132 padded words. Replaying
+the load's initial parameters would therefore discard a real update.
+
+Both distinct payloads were extracted from the existing trace event JSON,
+verified against their event digests, and supplied separately to the existing
+Release audio_effect_state_test with the same captured command-3 inputs and
+pool. Both replays reached P319 in frame two and consumed the update flag.
+The reported final pool checksums matched between the two inputs on both
+the captured-pool and marked-sample runs. This test stimulus therefore cannot
+distinguish their effects on final pool bytes. It inserts the parameters into
+private X memory and does not test original command transport or live output.
+A later differential test needs an input that excites the affected parameter
+paths and observations beyond only the final pool checksum.
+
+### Joined original replay feasibility
+
+Compared SHA-256 of scratch windows 800..817, 818..1B97 and 1B98..3577 in
+the retained startup shadow with the separate relocated full-pool capture.
+All three match byte-for-byte. The startup replay therefore demonstrated
+original command-handler processing for identical load bytes in its private
+mapping. It did not use the relocated owner. Comparing two retained startup
+GP PRAM artifacts found identical words at P:000..1FF and 1,367 differences
+above that range. Do not substitute the entire GP image across captures.
+
+The existing worker pins 16 KiB low scratch and 12 KiB of ring data. Its probe
+constructs a synthetic sparse SG table for 0000..3FFF plus 8000..AFFF, and its
+startup trace stops on descriptor 1CD/control 4BD0 at P:64E. The modeled first
+effects input is at pool base C000 plus offset 5B20. This address is beyond
+both retained windows accepted by the worker. The existing relocated pool
+artifact is large enough as data, but cannot be passed to this worker as its
+ring input. A joined replay needs an explicit binding for the separate pool,
+an approved effects transport and clearly labeled provenance for each source.
+Do not pad, truncate or relabel a capture to bypass its input contract.
+
+### Nonzero input distinguishes the captured updates
+
+Reran the existing Release audio_effect_state_test with the same captured
+program and resource, and each digest-verified command-2 payload extracted
+from the xemu event JSON. For the pool only, used a synthetic 0x5D000-byte
+format-2 stimulus. For each word index i, byte zero is zero and bytes 1..3
+hold the little-endian low 24 bits of ((257*i + 71) mod 16381) - 8190.
+Pool SHA-256 is 6D334A1345F29C9137F0C50D84FCABC8169BC9EB937E67B61517F73322CF4932.
+
+Both runs exited zero. Before using their captured updates, the matching
+control cases produced the same final pool checksums. With the update,
+the 33e505c7 variant ended at B978C87C and the a5402666 variant at 38E22E79.
+The respective marked-sample cases ended at 689EA9FC and 7307A0F9.
+Thus the two captured parameter states produce different pool results
+under this deterministic stimulus. The zero-pool result is retained as
+a separate stimulus. The test still inserts parameters directly into
+private X memory after frame one and measures pool bytes, not FIFO PCM
+or live transport. The temporary inputs were removed after the runs.
+
+A one-word substitution sweep with the same stimulus isolated the
+difference between the two captured updates. The 132-word updates differ
+from each other in 41 padded words. Starting from a5402666, replacing one
+word at a time with its 33e505c7 counterpart completed successfully in all
+41 trials. Thirty-six substitutions individually changed both final pool
+checksums relative to a5402666. The sensitive X addresses were FA..101,
+107..110, and 11C/11D, 11F/120, 122/123, 125/126, 128/129, 12B/12C,
+12E/12F, 131/132, 134/135 (hex). For example, replacing X:FA changed
+the unmarked pool checksum from 38E22E79 to 956AC3EE. The remaining
+five differences could still matter under other input or in combination.
+The hybrid parameter vectors are synthetic and do not appear in the game
+capture. This provides regression targets for an implementation, but
+does not establish parameter names or audible behavior.
+
+A combined substitution checks whether the five individually quiet words
+interact under the same input. Those words are X:106, X:115, X:116, X:119
+and X:11A. On the a5402666 baseline, changing all five together preserved
+both observed checksums (38E22E79 / 7307A0F9). Changing the other 36 together
+produced B978C87C / 689EA9FC, matching the full 33e505c7 variant in this
+three-frame replay. These are checksum observations for the fixed stimulus,
+with no claim that the five words are unused or safe to discard in general.
+
+For the one-word X:FA regression, the analysis composite's packed 24-bit
+words at P:5D8..616 match the corresponding captured load-program words
+after removing the source padding. With R5=AE, the command-2 effects path
+P319 -> P5D8 sets R2 to R5+4C (FA). P603 reads X:(R2)+ before calling
+P60A. On the first iteration R0=16B and R1=228. P60A reads the source offset
+at X:16F, subtracts the parameter, aligns with mask FFFFF0, adds the ring
+length as needed for a negative result, and P615 writes the resolved offset
+to X:22C. This is a statically derived instruction-level checkpoint for the
+sensitive parameter, independent of the final-pool checksum. A future
+dynamic trace should corroborate the actual first-iteration offsets on both
+payloads. The static decode alone does not establish a named acoustic effect.
+
+## Joined offline replay
+
+The Release audio_joined_test starts one GP interpreter from the retained
+startup PRAM. Its private scatter/gather table binds relocated New Game
+header, program and resource bytes, startup ring bytes and a relocated
+effects pool at distinct physical ranges. The historical VP frame is
+cross-session input. No coherence across these artifacts is asserted.
+It uses the previously approved offline counter, halt, single-frame,
+DMA timeline and exact control profiles with the separately tested
+effects transport. No new peripheral semantics are enabled.
+
+The test checks the original command DMA order (nodes 6, 12, C, 18 in
+hex), the private six-word header writeback, and every installed
+program/resource word at P:171. The same interpreter reaches P:650
+after 45 effects descriptors and 22,075 instructions with either of
+the two retained VP inputs. The opt-in replay uses one frame event.
+Repeated frame delivery, command-2 transport in the same VM, live
+completion, and audio output are separate pending tests.
+
+To reproduce locally with the existing private captures:
+
+    $a = 'dump/analysis/dsp-research/captures/natural-command-a-final'
+    $b = 'dump/analysis/gp-full-pool-1795916140235455300.mapping.jsonl'
+    & build/tests/audio_resource/Release/audio_joined_test.exe "$a/pram.bin" "$b.header.bin" "$b.program.bin" "$b.resource.bin" "$a/rings.bin" "$b.effects-pool.bin" dump/analysis/vp-live-frame-a-20261012.bin
+
+Release resource staging also passed 5,942 checks. The preserved
+playback executable SHA-256 still matches the documented checkpoint.
+
+The joined replay now continues past the first effects return. Both VP
+captures reach the already identified post-frame descriptor X:1E at
+P:12B: 00401E 0049E2 000280 001560 00B000 000000 00B000. The approved
+profiles reject it before a second frame event, with the private
+command-3 slot still clear. The test treats this specific rejection
+as the expected boundary and fails on other stops. This connects the
+earlier static GP-to-EP candidate to executed control flow after a
+complete private effects frame. The joined fixture also has no B000
+backing, so both descriptor semantics and backing remain required to
+continue this lane. This observation does not lift the existing 49E2
+NO-GO or establish a live dependency of the CPU command-3 return.
+
+The opt-in GP shadow build captured 11,640 bytes at the relocated
+publication after matching payload, table and record reads. Splitting
+the file at offsets 0, 18 and 1398 (hex) yields the header, program and
+resource. Each SHA-256 matches the previously stored relocated capture.
+The joined offline test run with those newly captured slices again
+verified private writeback and 45 effects DMAs, stopping at the same
+unsupported 49E2 descriptor. It still used the older PRAM/ring/pool/VP
+inputs. The muted live process was deliberately stopped after capture.
+No guest completion was written and no allocation lease was established.
+
+The offline prepare/install candidate now retains the load binding and
+decoded image, then re-stages through the active table at installation.
+It rejects changed generations, reused allocations, malformed descriptors,
+changed decoded payload, and already installed generations. The tests
+exercise both captured owners and confirm that these operations leave
+both guest command slots unchanged. Release passed 5,964 checks.
+Caller-held backing lifetime and serialization are still prerequisites.
+The installed image is private host data and has no live effects consumer
+or guest completion path.
+
+The Release effects regression now obtains its P/X image from the
+owner-validated prepare/install path before entering the original
+effects code. It checks that installation leaves the private header
+intact. The captured-update replay still consumes the update at P:319
+and services 135 descriptors in three diagnostic frames. The nonzero
+baseline and X:FA-only substitution retain checksums 38E22E79 and
+956AC3EE. This connects the private installed resource image to a
+working offline consumer. The harness still seeds the diagnostic
+entry and supplies command 2 directly to X memory. Live lifetime
+enforcement and guest completion are pending.
+
+The opt-in paired capture extends the device-lock read with the relocated
+GP PRAM and SG entries 8..10, cross-checked against record 14 before
+writing the private file. The layout is 0x2D78 publication bytes,
+0x2000 PRAM bytes, then 0x3000 ring bytes; the joined runner accepts
+this directly with separate pool and VP inputs. The Release runner
+passed using a file assembled from the existing mixed fixtures. The
+paired diagnostic build compiled and its temporary overlays were
+removed. A live paired capture still needs a New Game press. Even
+with the paired capture, effects pool and VP inputs retain separate
+provenance. No playback build or guest completion changes.
+
+The first live paired capture (private gp-paired-1796342491626872700)
+passed the same-view and same-bytes checks at 81708810 and wrote all
+0x7D78 bytes. Compared each span byte for byte: the header, program and
+resource match the retained relocated request; all 8,192 PRAM bytes and
+12,288 ring bytes match the older startup shadow. The joined replay used
+this live bundle with the retained pool and each historical VP input.
+Both runs verified private command writeback and reached P:650 after
+45 effects DMAs, at 22,075 instructions, before the expected 49E2 stop.
+The launcher stopped the muted game after capture. This resolves the
+PRAM/rings provenance gap for this replay; pool and VP data are still
+separate, and live command completion was not exercised.
+
+In the next muted run, the paired publication probe and attach-only
+observer sampled the same relocated New Game request in one process.
+The observer validated every effects-pool SGE and obtained stable
+metadata, payload and pool reads. The 380,928-byte pool and 32,120-byte
+publication bundle match their respective prior captures. A bounded
+joined replay with that same-run bundle and pool passed for both
+historical VP inputs, reaching 45 effects DMAs before the known 49E2
+boundary. The pool sample is later than publication and not atomic
+with it. The VP input is still cross-session. Both owned processes
+stopped and no guest completion was published.
+
+The muted guarded install accepted the relocated request at epoch 18.
+While holding the device lock and guest-writer reservation it checked
+both allocation records, the four descriptors and the prepared bytes,
+then copied the prepared resource image into diagnostic APU-owned host
+storage. The APU frame loop subsequently observed P:171=65F400 and
+X:80=00C000 at the same epoch. That loop drops its private image after a
+device epoch mismatch; guest-only changes after release are not covered
+by that check. This test did not execute the installed image, publish
+guest completion, or change audio output. The owned test stopped after
+the frame observation and source overlays were restored.
+
+An opt-in APU-frame probe consumed the guarded private image and ran the
+original effects initialization instructions to P:51B. It used the
+installed P/X image, including the captured X:B2 flags, and the resident
+bootstrap JSR opcode with diagnostic entry P:195. The muted test
+observed 210 instructions, flags 3, coefficient X:161=424778, and cursor
+X:D8=00C000, matching the selected offline checkpoints. No peripheral
+handlers were attached and the private VM was destroyed at the selected
+stop. The owned game stopped after the result. This exercises execution
+from the live-derived image, not continued live GP frames, DMA servicing,
+audio output, or guest completion.
+
+### Guarded New Game effects frame — December 3, 2026
+
+**OBSERVED / IMPLEMENTATION / TEST RESULT:** Muted diagnostic run
+`gp-effect-frame-1796344996284034200` recorded port 0 A input, relocated
+slot 81708810, and successful guarded private installation at epoch 18.
+The private VM initialized at P:51B in 210 instructions, then reached
+P:650 after 45 descriptors using the retained 380,928-byte captured pool.
+The resulting FNV-1a checksum was AEDADDC5. The owned process stopped at
+the success marker. The pool was copied from a previous run and the VM
+used a diagnostic entry. The probe did not publish guest completion.
+
+**VERIFIED / IMPLEMENTATION / TEST RESULT:** Re-running the joined Release
+test on the retained paired New Game capture, its pool and historical VP
+frame A reproduced the original command-3 transfers (nodes 6, 12, C and
+18), including the private header writeback, before entry at P:171.
+That same VM reached P:650 after 45 effects descriptors and 22,075 total
+instructions, then rejected the unsupported 49E2 descriptor at P:12B.
+The replay establishes that the command-3 writeback precedes the effects
+frame and the 49E2 boundary in this execution.
+
+The first live completion candidate therefore needs the original command
+handler and its reverse DMA writeback, rather than using the effects-frame
+marker as a completion signal. It must retain the installed P/X state and
+revalidate the epoch, owner, request bytes and writeback destination at the
+publication boundary. Test stale-owner and reset rejection in private
+backing before any CPU-visible publication. Live playback and cinematic
+entry remain open.
+
+**VERIFIED / IMPLEMENTATION / TEST RESULT:** `audio_joined_test
+<paired-capture> --command-only` executes the original New Game command
+through P:171 in 12,988 instructions and one modeled frame event. The
+resolver exposes only the SG table and command scratch. The measured
+scratch read extent is [0800,3578) and the write extent is [0800,0818),
+both relative to scratch. The write rewrites the six-word header.
+A private Release run reproduced these results without ring or effects
+backing and without historical voice samples. The experimental counter,
+halt/frame and descriptor timeline profiles remain in use.
+
+The same Release fixture injects a reset, owner relocation, recycled
+scratch allocation, changed header, changed raw payload or remapped
+destination at the completion boundary. Each fault rejects the DMA
+and preserves the current request bytes. A raw-payload variant changes
+a byte dropped by the 24-bit decoder. These are private replay tests.
+Publishing a live completion still requires a matching active request
+and destination under the runtime's device lock and writer reservation.
+
+**OBSERVED / IMPLEMENTATION / TEST RESULT:** In muted run
+`gp-command-compact-1796350372070432100`, port 0 A input reached the
+relocated request at 81708810. The device-lock capture matched the
+observed request bytes at epoch 18 and wrote a 0x4D78-byte file with
+the publication and GP PRAM. Guarded private installation accepted
+the same epoch. The launcher stopped the owned process after capture.
+The command-only Release replay of the fresh compact file reproduced
+P:171 in 12,988 instructions and the same read/write extents. No older
+ring, pool or voice file was used. The original DSP completion was
+verified in private backing; no result was published to the live game.
+
+**OBSERVED / IMPLEMENTATION / TEST RESULT:** Muted opt-in run
+`gp-command-publish-1796354062112110800` executed the original GP command
+handler from this process's guarded New Game capture. At P:171 it retained
+the interpreter and, under the device lock and writer reservation, published
+the validated DSP-produced command word to the original pending slot
+81708810 using compare-exchange. The guest's original poll remained in place.
+The subsequent legacy shadow install rejected the now-changed request, as
+expected after publication. The retained interpreter was observed at P:171
+in epoch 18. Subsequent opens included e98c02.scx, e98c02.sas and
+Movies/attrl/attrloop.vid. These paths establish progress beyond the command-3
+wait but do not identify the Gandalf cinematic or verify movie playback.
+The launcher stopped the owned process after its bounded observation.
+The startup compatibility ACK and playback baseline remain in place.
+THIRDAGE_GP_COMMAND_PUBLISH=1 is an experimental mute-only option.
+
+**VERIFIED / IMPLEMENTATION / TEST RESULT:** The stable native command-2
+capture from Eregion had the same header as the relocated xemu reference.
+Its 528-byte payload differed in 14 raw bytes across six decoded DSP
+words. Replaying both through the same effects harness, with matching
+program, resource, pool and synthetic sample, reached P:319, consumed the
+update flag, and serviced 135 descriptors in three private frames.
+With the captured zero pool both checksum results were AEDADDC5. With the
+marked sample the native result was C3961685 and xemu was 1ED7FF45.
+This shows the native update is observably different under the marked
+stimulus. The effects harness seeds X memory directly. It does not run
+the original command-2 transport, publish completion, or test live sound.
