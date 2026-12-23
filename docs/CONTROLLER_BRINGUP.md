@@ -1,5 +1,13 @@
 # Controller bring-up — 2026-10-12
 
+## Current input coverage
+
+Physical USB input previously exercised New Game, Attack, movement and
+turning. The latest muted exploration run used replayed stick holds. It
+showed camera clipping and difficult steering near banks and foliage.
+Retest both physical sticks and release behavior before attributing those
+symptoms to the controller. See [route evidence](NEW_GAME_TRANSITION.md).
+
 ## Selection clarified; New Game stall — October 23, 2026
 
 User clarified that choosing Load earlier was the wrong highlighted item, not

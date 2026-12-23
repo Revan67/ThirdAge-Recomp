@@ -1,4 +1,4 @@
-"""Usage: analyze_clock.py capture_dir start-end [...] (native shot IDs or xemu seconds)."""
+"""Usage: analyze_clock.py capture_dir start-end [...] (native shot IDs, fSTART-END flip boundaries, or xemu seconds)."""
 from pathlib import Path
 import sys, statistics as st, re, struct, collections
 if len(sys.argv)<3:
@@ -25,6 +25,8 @@ if (p/'clock.txt').exists():
     sys.exit(0)
 s={int(i):int(t) for i,t in re.findall(r'\[shot\] (\d+) (\d+)',(p/'native.err').read_text(errors='ignore'))}
 log=(p/'native.err').read_text(errors='ignore').splitlines()
+gaps=[tuple(map(int,m.groups())) for line in log if (m:=re.match(
+    r'\[poll-gap\] qpc=(\d+) ticks=(\d+) longest=(\d+) empty=(\d+)',line))]
 screens=[list(map(int,re.findall(r'=(\d+)',line))) for line in log if line.startswith('[screen-check]')]
 checks=[list(map(int,re.findall(r'=(\d+)',line))) for line in log if line.startswith('[battle-check]')]
 data=(p/'frameclock.bin').read_bytes()
@@ -41,16 +43,90 @@ if metrics.exists():
  records=struct.Struct('<6Q' if v2 else '<5Q')
  timings={t:counts for t,*counts in
           records.iter_unpack(samples[:len(samples)//records.size*records.size])}
+geo={}
+if (p/'geometry.csv').exists():
+ lines=(p/'geometry.csv').read_text().splitlines(keepends=True)
+ for line in lines[1:]:
+  if not line.endswith("\n"): continue  # incomplete final record during capture
+  flip,*values=map(int,line.split(','))
+  if len(values) not in (11,16) or flip in geo: raise ValueError("Invalid geometry row")
+  geo[flip]=values
 for arg in sys.argv[2:]:
- a,b=map(int,arg.split('-'))
- rows=[r for r in allrows if s[a]<=r[0]<=s[b]]
+ a,b=map(int,arg.removeprefix('f').split('-'))
+ rows=([r for r in allrows if a<=r[1]<=b] if arg.startswith('f') else
+       [r for r in allrows if s[a]<=r[0]<=s[b]])
  if len(rows)<2: raise SystemExit("Insufficient samples: "+arg)
  dt=(rows[-1][0]-rows[0][0])/hz
  n=len(rows)-1
+ elapsed=[1000*(v[0]-u[0])/hz for u,v in zip(rows,rows[1:])]
+ streak=longest=0
+ for ms in elapsed:
+  streak=streak+1 if ms>1000/30 else 0
+  longest=max(longest,streak)
+ print(arg,'longest late streak, peak ms, over 35 ms',longest,round(max(elapsed),3),sum(ms>35 for ms in elapsed))
+ intervals=sorted(elapsed)
+ print(arg,'p95 ms, late/total',round(intervals[(95*n-1)//100],2),sum(x>1000/30 for x in intervals),n)
+ if geo:
+  group=[geo[r[1]] for r in rows[1:] if r[1] in geo]
+  if len(group)!=n: print("Incomplete geometry coverage",len(group),n)
+  else:
+   costs=[sum(v)/n for v in zip(*group)]
+   materials = [list(map(int,line.split()[1:])) for line in log if line.startswith("[material] ")]
+   if materials:
+    frame_ids = {r[1] for r in rows[1:]}
+    m = [r for r in materials if r[0] in frame_ids]
+    print("texture comparisons/identical MB/estimated ms per flip",
+          round(sum(r[1] for r in m)/n,1), round(sum(r[2] for r in m)/n/1e6,2),
+          round(sum(r[3] for r in m)*31000/n/hz,3))
+   print("ms other/setup/collect/program/fixed/flush",*[round(v*1000/hz,3) for v in costs[:6]])
+   print("batches/groups/tris/programTris/prepared",*[round(v,1) for v in costs[6:11]])
+   if len(costs)==16:
+    print("fixedProjective/uniqueIndices/degenerate/allClipCalls/clippedAway",*[round(v,1) for v in costs[11:]])
+    if costs[11]: print("within-batch repeated index %",round(100*(1-costs[12]/(3*costs[11])),2))
+   print("stage total minus wall ms/flip",round(sum(costs[:6])*1000/hz-1000*dt/n,4))
+ if gaps:
+  samples=[g for g in gaps if rows[0][0]<g[0]<=rows[-1][0]]
+  print('poll gaps >20ms',len(samples))
+  for t,ticks,longest,empty in sorted(samples,key=lambda g:-g[1])[:3]:
+   flip=next(r[1] for r in rows if r[0]>=t)
+   print('ending before flip',flip,'gap ms, longest poll ms, empty polls',
+         round(ticks*1000/hz,3),round(longest*1000/hz,3),empty)
  if metrics.exists() and rows[0][0] in timings and rows[-1][0] in timings:
   before,after=timings[rows[0][0]],timings[rows[-1][0]]
   print('submits, stage/fence/unpack'+('/outside' if v2 else '')+' ms per flip',*[round((v-u)/n*(1000/hz if i else 1),3)
              for i,(u,v) in enumerate(zip(before,after))])
+  if v2 and all(r[0] in timings for r in rows):
+   heavy=[]
+   fence_spikes=[]
+   heavy_geo=[]
+   import bisect
+   latch=p/"presents.bin"
+   ts=[]
+   if latch.exists():
+    stream=latch.read_bytes()
+    if len(stream)>=8 and struct.unpack_from("<q",stream)[0]==hz:
+     ts=[t for t, in struct.iter_unpack("<q",stream[8:len(stream)//8*8])]
+
+   for u,v in zip(rows,rows[1:]):
+    costs=[b-a for a,b in zip(timings[u[0]],timings[v[0]])]
+    if costs[2]>hz*.05:
+     fence_spikes.append(round((u[0]-rows[0][0])/hz,3))
+    if costs[4]>hz*.05:
+     print("long scan gap total flip/outside ms/vblanks/step",v[1],round(costs[4]*1000/hz,3),v[5]-u[5],round(v[3],4),
+           "latch offsets ms", [round((t-u[0])*1000/hz,2) for t in ts[bisect.bisect_left(ts,u[0]):bisect.bisect_left(ts,v[0])]][:6] if ts else "unavailable")
+    if costs[0]>=28:
+     if v[1] in geo: heavy_geo.append(geo[v[1]])
+     heavy.append([(v[0]-u[0])*1000/hz,costs[0],*(t*1000/hz for t in costs[1:4])])
+   if fence_spikes:
+    print("summed fence >50 ms, count and first 24 interval starts (seconds)",len(fence_spikes),fence_spikes[:24])
+   if heavy_geo and len(heavy_geo)==len(heavy):
+    print("heavy other/setup/collect/program/fixed/flush ms and batches",
+          *(round(st.mean(c)*(1000/hz if i<6 else 1),3) for i,c in enumerate(zip(*heavy_geo)) if i<=6))
+   if heavy:
+    print(">=28 submits, count, mean ms/groups/stage/wait/unpack, wait p95, late",len(heavy),
+          *(round(st.mean(col),3) for col in zip(*heavy)),
+          round(sorted(h[3] for h in heavy)[(95*len(heavy)-1)//100],3),
+          sum(h[0]>1000/30 for h in heavy))
   worst=max(zip(rows,rows[1:]),key=lambda pair:pair[1][0]-pair[0][0])
   pre,post=(timings[r[0]] for r in worst)
   print('worst flip',worst[1][1],round((worst[1][0]-worst[0][0])*1000/hz,3),

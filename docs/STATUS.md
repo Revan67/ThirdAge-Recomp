@@ -1,6 +1,27 @@
 # Project status
 
-## Active work — Direct3D 12 and tutorial frame pacing
+## Current checkpoint — Eregion exploration, December 23, 2026
+
+The isolated muted D3D12 build completed the tutorial, returned to free
+movement and displayed a shield reward after opening the roadside chest.
+The chest across the ravine is a separate landmark. The run ended on the
+forest path without reaching the next encounter or a save prompt. Replay
+inputs and camera clipping limited navigation. Earlier USB movement and
+the latest scripted route are distinct tests.
+
+The pre-intro void scene was absent across 108 loading and 23 black frames
+before the first landscape fade in one sampled run. The delayed battle
+reveal improved with guest color masks enabled. That setting also slowed
+setup significantly. It remains experimental. The opening battle matched
+28 message triples in order against the recorded xemu window.
+See [transition evidence](NEW_GAME_TRANSITION.md) and [coverage](GAMEPLAY_COVERAGE.md).
+
+The [compiler patch](../research/xboxrecomp-flag-joins.patch) applies to
+the existing XboxRecomp pin. The preserved executable remains unchanged.
+Voice resampling and stereo limiting were tested separately. Combat balance
+and synchronization still need listening checks.
+
+## Earlier Direct3D 12 timing sample
 
 The separate muted D3D12 diagnostic reached zero HP and opened Idrial's movie.
 The Wraith confrontation missed the 33.33 ms budget in all 105 measured intervals.
@@ -47,7 +68,7 @@ The checkpoint is the separate muted route executable, SHA-256
 `AEFE9EE1BD7834F4F92EF6732B01A661A91D0D2AEE5458473EF8A1B3123C9FF8`.
 Both working playback binaries retained their prior hashes. Save/load,
 audio, broader progression and presentation parity remain unverified on
-this route. See the [tutorial stabilization gate](PLAYABILITY_ROADMAP.md#active-gate--tutorial-rendering-and-frame-pacing).
+this route. See the [current roadmap](PLAYABILITY_ROADMAP.md).
 
 ## December 8, 2026 checkpoint
 
@@ -98,7 +119,7 @@ hook and listening validation remain open. See the
 [transition evidence](NEW_GAME_TRANSITION.md) and
 [audio candidate](NATIVE_AUDIO_CANDIDATE.md).
 
-## Active direction — November 2, 2026
+## Historical direction — November 2, 2026
 
 November3 candidate increment: native resource staging plus the first gain
 processing node match isolated original-instruction comparisons. Subsequent
@@ -112,7 +133,7 @@ prioritize battles, exploration/progression, presentation/audio, controls and sa
 Native services are eligible for assessment; no replacement architecture or gate
 removal is approved by this documentation change.
 
-Current implementation evidence: preserved startup/movie/menu playback; native
+Evidence at that checkpoint: preserved startup/movie/menu playback; native
 menu navigation in a separate muted build; New Game stalls with command3 pending
 at relocated DSP backing. Captured header/program/resource bytes match the older
 startup request. Exact stall PC and tone causality remain unresolved; gameplay,
@@ -233,8 +254,7 @@ not a cross-machine benchmark, and user listening is not bit-exact audio proof.
 - DSP replacement is underway: [inventory, evidence and removal gates](DSP_EXECUTION_PLAN.md).
   Tested host memory apertures and audited bootstrap transport are local;
   instruction execution and descriptor DMA remain incomplete.
-- Gameplay and successful New Game transitions are not verified. Native menu
-  navigation is demonstrated only in the separately identified muted build.
+- The separate gameplay diagnostic reaches Eregion. Later battles and save/load remain unverified.
 - General 3D coverage, perspective/depth/stencil behavior and full shader
   fidelity remain investigation areas; reaching the menu is not a playability claim.
 - GP/EP DSP execution remains stubbed. The pre-existing title DSP doorbell
@@ -252,12 +272,9 @@ not a cross-machine benchmark, and user listening is not bit-exact audio proof.
 
 ## Next milestone
 
-Immediate priority is an evidence-backed solution to the New Game transition,
-then **opening battle completion → exploration/progression → save/reload**.
-Assess native audio-service and original-DSP approaches against required game
-behavior before choosing implementation. Preserve playback and existing removal
-gates pending explicit review. See [active roadmap](PLAYABILITY_ROADMAP.md);
-no game/GPU test or worker run is authorized by this planning update.
+Verify continuous movement and camera control, complete the next fight,
+then save and reload in isolated storage. Keep the playback reference
+and DSP removal gates intact. See the [roadmap](PLAYABILITY_ROADMAP.md).
 
 ## Publication checklist
 

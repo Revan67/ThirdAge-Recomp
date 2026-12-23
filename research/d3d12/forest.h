@@ -14,7 +14,9 @@ static struct {
     PgraphProjectiveVertex vertices[60000];
     uint32_t planes[2][608*464];
     const uint8_t *textures[24];
-    unsigned slots[512], counts[512], batches, materials, first, horse, groups, draws, largest, active;
+    // Small indexed strips can exhaust draw metadata well before vertices.
+    // No change to vertex/material limits or guest publication barriers.
+    unsigned slots[2048], counts[2048], batches, materials, first, horse, groups, draws, largest, active;
     uint8_t copies[24][131072];
     unsigned blend, blended[3];
     float bias;
@@ -36,6 +38,27 @@ static void forest_fail(const char *why) {
 
 static void forest_transfer(uint8_t *zeta,int publish);
 static void forest_flush(void);
+#ifdef TA_BATCH_LOCAL
+// Only immutable material snapshots from this unsubmitted group qualify.
+// Never infer identity from addresses across a flush or a release.
+static const uint8_t *materialSource[24];
+static unsigned materialSize[24],materialReuse;
+static int material_differs(unsigned slot,const uint8_t *p,unsigned bytes){
+    if(materialSource[slot]!=p || materialSize[slot]!=bytes)
+        return memcmp(p,forest.copies[slot],bytes);
+#ifdef TA_VERIFY_ASYNC
+    if(memcmp(p,forest.copies[slot],bytes)) forest_fail("material changed during collection");
+#endif
+    materialReuse|=1u<<slot;
+    return 0;
+}
+static void check_sources(void){
+    for(unsigned i=0;i<forest.materials;i++)
+        if((materialReuse & (1u<<i)) &&
+           memcmp(materialSource[i],forest.copies[i],materialSize[i]))
+            forest_fail("material changed before upload");
+}
+#endif
 // Screen-space X8R8G8B8. Publish before any consumer or surface change.
 // Keep the small intermediate separate from the horse/flip landmark.
 static struct {
@@ -289,17 +312,67 @@ static void forest_before_triangle(void) {
 
 #include "depth_mask.h"
 #if TA_CHAIN
+#ifdef TA_STRIP_WORK
+// Valid only between raster_batch entry and collection of that same draw.
+// No attribute or index setters execute in that interval.
+static struct { uint64_t color,z; int safe; } vertexProof;
+#endif
+#ifdef TA_VERTEX_BOUNDS
+// Only address ranges are retained. The two persistent attribute setters
+// invalidate this bound. Inline and immediate batches use temporary layouts.
+static struct { uint64_t color,z; unsigned limit,valid; } vertexBounds;
+#endif
 static void forest_vertex_barrier(void) {
+#ifdef TA_STRIP_WORK
+    vertexProof.safe=0;
+#endif
     if (!forest.batches || s_gpu.inline_active || !s_gpu.idx_count) return;
     uint64_t last=0;
     for (unsigned i=0;i<s_gpu.idx_count;i++) if (last<s_gpu.idx[i]) last=s_gpu.idx[i];
     const uint64_t color=screen.mode ? screen.dst : forest.offset;
     const uint64_t span=screen.mode==3 ? 256*1024 : 464*2560;
     const uint64_t z=(uintptr_t)forest.zeta-(uintptr_t)xbox_GetMemoryOffset();
+#ifdef TA_STRIP_WORK
+    vertexProof.color=color;
+    vertexProof.z=z;
+    vertexProof.safe=!screen.mode;
+#endif
+#ifdef TA_VERTEX_BOUNDS
+    int reuse=!screen.mode && vertexBounds.valid && vertexBounds.color==color &&
+              vertexBounds.z==z && last<=vertexBounds.limit;
+    if(reuse){
+        static unsigned hits;
+        if(++hits%1000000==0) fprintf(stderr,"[vertex-bounds] %u %u\n",forest.flips,hits);
+#ifndef TA_VERIFY_ASYNC
+        return;
+#endif
+    }
+    uint64_t limit=65535;
+#endif
     for (unsigned i=0;i<NV_VERTEX_ATTRS;i++) {
         const VertexAttr *a=&s_gpu.attr[i];
         if (!a->size || !a->stride || !a->offset) continue;
         uint64_t end=a->offset+last*a->stride+16;
+#ifdef TA_VERTEX_BOUNDS
+        // For streams starting below a target, the 16-byte conservative
+        // fetch must finish at or before its first byte. Streams starting
+        // beyond its end cannot overlap for any 16-bit index.
+        if(!reuse && !screen.mode){
+            uint64_t start=a->offset;
+            if(start<color && color-start>=16){
+                uint64_t n=(color-start-16)/a->stride;
+                if(n<limit) limit=n;
+            }
+            if(start<z && z-start>=16){
+                uint64_t n=(z-start-16)/a->stride;
+                if(n<limit) limit=n;
+            }
+        }
+#endif
+#ifdef TA_STRIP_WORK
+        if((a->offset<color+480*2560 && end>color) ||
+           (a->offset<z+480*2560 && end>z)) vertexProof.safe=0;
+#endif
         if ((a->offset<color+span && end>color) ||
             (!screen.mode && a->offset<z+464*2560 && end>z)) {
             ++forest.aliases;
@@ -307,6 +380,15 @@ static void forest_vertex_barrier(void) {
             break;
         }
     }
+#ifdef TA_VERTEX_BOUNDS
+    if(reuse && !vertexProof.safe) forest_fail("invalid cached vertex bounds");
+    if(!reuse && vertexProof.safe){
+        vertexBounds.color=color;
+        vertexBounds.z=z;
+        vertexBounds.limit=(unsigned)limit;
+        vertexBounds.valid=1;
+    }
+#endif
 }
 #endif
 
@@ -357,6 +439,19 @@ static void forest_begin(int projective, uint8_t *zeta) {
         s_gpu.blend_enable && s_gpu.blend_dfactor==1 && !s_gpu.depth_write &&
         !s_gpu.alpha_enabled && !s_gpu.depth_clamp;
     if (additiveDepth) { extra=3; blend=2; }
+#ifdef TA_FOREST_EE
+    // Only the observed Eregion double-modulate BC2 profile. Depth GEQUAL
+    // remains enabled. No depth writes, no alpha test, point sampling.
+    if(forest.sample && !forest.horse && !forest.paired && !forest.ready &&
+       t->format_word==0x07710e29 && size==128 && t->height==128 &&
+       (t->filter==0x02063f2f || t->filter==0x02063f3e || t->filter==0x02063f4b) &&
+       t->addr_u==1 && t->addr_v==1 && !s_gpu.depth_clamp &&
+       !s_gpu.depth_write && s_gpu.depth_func==0x206 && !s_gpu.alpha_enabled &&
+       s_gpu.blend_enable && nv2a_rc_is_double_modulate(&s_gpu.combiner)){
+        extra=12; blend=2;
+        additiveDepth=s_gpu.blend_dfactor==NV097_BLEND_ONE;
+    }
+#endif
     // DXT3 particle quads with ALWAYS and a read-only z target.
     attack=forest.sample && !forest.paired && !forest.horse && !forest.ready &&
         s_gpu.depth_func==0x207 && !s_gpu.depth_write && !s_gpu.depth_clamp &&
@@ -397,6 +492,15 @@ static void forest_begin(int projective, uint8_t *zeta) {
         if (t->color==0xe && size==64 && levels==1 && !s_gpu.depth_write && !s_gpu.alpha_enabled)
             blend=2;
         if (t->color==0xc && size==256) blend=1;
+#ifdef TA_CAMERA_BLEND
+        if(forest.sample && !forest.horse && !forest.paired && !s_gpu.depth_clamp){
+            if(camera_profile(t)) blend=1;
+            if(t->filter==0x02062000 && ((t->format_word==0x06640c29 && size==64 && t->height==64) ||
+               (t->format_word==0x08940c29 && size==512 && t->height==256))){
+                extra=4; blend=1; bytes=size*t->height/2;
+            }
+        }
+#endif
 #ifdef TA_BATTLE
         if(extra==4 && levels==1 && !forest.ready && !s_gpu.depth_write &&
            s_gpu.depth_func==0x207 && s_gpu.blend_dfactor==NV097_BLEND_ONE &&
@@ -431,6 +535,13 @@ static void forest_begin(int projective, uint8_t *zeta) {
         bc3=1; extra=5;
     }
 #endif
+#ifdef TA_CAMERA_BLEND
+    unsigned camera=forest.sample && !forest.horse && !forest.paired ? camera_profile(t) : 0;
+    if(camera){
+        extra=camera; blend=1;
+        bytes=camera==10 ? 16384 : 32768;
+    }
+#endif
     int mip=!bc3 && (size==128 || blend==1 || extra==1) && levels==4 && (t->filter&0x0fff0000)==0x02060000 &&
             FOREST_OPTION(RECOMP_NV2A_BC1_FILTER)!=NULL;
     unsigned last=(t->control>>6)&4095, first=(t->control>>18)&4095;
@@ -449,7 +560,12 @@ static void forest_begin(int projective, uint8_t *zeta) {
         s_gpu.color_write_disabled || (!attack && s_gpu.depth_func!=0x206) ||
         (blend!=2 && (!s_gpu.depth_write || !s_gpu.alpha_enabled || s_gpu.alpha_func!=0x204 || s_gpu.alpha_ref)) ||
         s_gpu.sample_mask!=1 || !s_gpu.combiner_ready ||
+#ifdef TA_CAMERA_BLEND
+        (!camera && !nv2a_rc_is_double_modulate(&s_gpu.combiner)) || !t->valid ||
+        (!camera && blend!=2 && !bc3 && t->color!=0x0c) ||
+#else
         !nv2a_rc_is_double_modulate(&s_gpu.combiner) || !t->valid || (blend!=2 && !bc3 && t->color!=0x0c) ||
+#endif
         (!mip && !bc3 && levels!=1) || (t->format_word&0xf4)!=0x20 ||
         (!attack && (t->addr_u!=1 || t->addr_v!=1)) ||
         offset>=available || available-offset<bytes ||
@@ -459,6 +575,22 @@ static void forest_begin(int projective, uint8_t *zeta) {
         !surface_begin_batch((uint8_t*)xbox_GetMemoryOffset())) { forest_flush(); return; }
     unsigned linear=!bc3 && (bcParticle || blend!=2) && (t->filter&0x0fff0000)==0x02060000 && FOREST_OPTION(RECOMP_NV2A_BC1_FILTER)!=NULL;
 #ifdef TA_BATTLE
+#ifdef TA_EE_MATERIALS
+    // The admitted 64-square BC2 alpha pass uses the same read-only
+    // GEQUAL pipeline as kind 12. Give it the normal alpha material tag
+    // so an intervening additive draw cannot leak its destination factor.
+    // Only the kind boundary changes. Keep the alias, capacity, target,
+    // software fallback and semaphore flushes below and in the kernel.
+    if(forest.batches && battle_kind==12 && !forest.draw.depth_write &&
+       !extra && !overlay && !attack && !additiveDepth && blend==2 &&
+       forest.sample && !forest.horse && !forest.paired && !forest.ready &&
+       t->format_word==0x06610e29 && size==64 && t->height==64 &&
+       !s_gpu.depth_clamp && !s_gpu.depth_write && !s_gpu.alpha_enabled &&
+       s_gpu.depth_func==0x206 && s_gpu.blend_enable &&
+       s_gpu.blend_sfactor==NV097_BLEND_SRC_ALPHA &&
+       s_gpu.blend_dfactor==NV097_BLEND_ONE_MINUS_SRC_ALPHA)
+        extra=12;
+#endif
     // Depth-writing BC2 can share the ordered opaque upload. Never
     // combine it with a read-only group or an isolated accuracy sample.
     if (forest.batches && extra==9 && particle_factor!=(s_gpu.blend_color>>24)) forest_flush();
@@ -466,6 +598,22 @@ static void forest_begin(int projective, uint8_t *zeta) {
         !forest.ready && !forest.paired && extra==2;
 #ifndef TA_BATTLE_SPEED
     if (!(forest.flips%97)) mergedBC2=0;
+#endif
+#ifdef TA_CAMERA_BLEND
+    if(camera==10){
+        uintptr_t p=(uintptr_t)camera_palette(t),c=(uintptr_t)s_surface,z=(uintptr_t)zeta;
+        if((p<c+464*2560 && p+1024>c) || (p<z+464*2560 && p+1024>z)){
+            forest_flush();return;
+        }
+        linear=0;
+    }
+#ifndef TA_VERIFY_BLEND
+    // Both camera materials have ordinary depth-write and SRC_ALPHA PSOs.
+    // Only the pixel operation changes. Preserve other isolation rules.
+    if(!(forest.batches && forest.draw.depth_write && forest.blend!=2 && blend!=2 &&
+         (camera || battle_kind>=10) && (extra<2 || extra==4 || extra>=10) &&
+         (battle_kind<2 || battle_kind==4 || battle_kind>=10)))
+#endif
 #endif
     if (forest.batches && !mergedBC2 && battle_kind!=extra &&
         (battle_kind>=6 || extra>=6 || battle_kind==2 || battle_kind==3 || extra==2 || extra==3 || forest.flips%97==0)) forest_flush();
@@ -486,7 +634,12 @@ static void forest_begin(int projective, uint8_t *zeta) {
          (uint64_t)t->offset+bytes > forest.offset) ||
         ((uintptr_t)xbox_GetMemoryOffset()+t->offset < (uintptr_t)zeta+464*2560 &&
          (uintptr_t)xbox_GetMemoryOffset()+t->offset+bytes > (uintptr_t)zeta) ||
-        forest.batches==512 || forest.materials>=(
+        forest.batches>=(
+#if defined(TA_BATTLE) && !defined(TA_NARROW_BATCHES)
+            !forest.paired && forest.draw.depth_write && forest.blend!=2 ?
+            sizeof(forest.slots)/sizeof(forest.slots[0]) :
+#endif
+            512) || forest.materials>=(
 #ifdef TA_BATTLE
         !forest.paired && forest.flips%97 ? (join?24:23) :
 #endif
@@ -496,6 +649,25 @@ static void forest_begin(int projective, uint8_t *zeta) {
     forest.paired=FOREST_OPTION(TA_PAIR)!=NULL;
     PgraphProjectiveDraw spec={608,464,32,16,608,464,size,t->height,levels,first,last,t->addr_u,t->addr_v,attack ? 7 : 6,
         blend!=2 || overlay || extra==2,blend==2 && !overlay && extra!=2 && extra!=9 ? 7 : 4,0,0,bytes,linear};
+#ifdef TA_CAMERA_BLEND
+#ifdef TA_FOREST_EE
+    if(extra==12){
+        // Private material tags, never guest alpha references.
+        spec.alpha_ref=additiveDepth ? 768 : 1024;
+        static unsigned eeDraws,eeJoined;
+        eeJoined+=forest.batches!=0;
+        if(++eeDraws%512==1)
+            fprintf(stderr,"[forest-ee] %u draws=%u joined=%u\n",forest.flips,eeDraws,eeJoined);
+    }
+#endif
+    if(camera){
+        spec.alpha_ref=camera==10 ? 256 : 512;
+        if(camera==10) spec.texture_bytes=65536;
+        static unsigned hits[2];
+        unsigned n=++hits[camera-10];
+        if(n==1 || n%500==0) fprintf(stderr,"[camera] flip=%u kind=%u draws=%u\n",forest.flips,camera,n);
+    }
+#endif
     if (!forest.batches) {
         forest.splitCount=0;
         forest.blendMask=forest.bc3Mask=0;
@@ -515,6 +687,9 @@ static void forest_begin(int projective, uint8_t *zeta) {
         forest.pitch=s_gpu.pitch;
         forest.zeta=zeta;
         forest.materials=0;
+#ifdef TA_BATCH_LOCAL
+        materialReuse=0;
+#endif
 #ifdef TA_BATTLE
         particle_factor=s_gpu.blend_color>>24;
         battle_start(extra,zeta);
@@ -528,16 +703,35 @@ static void forest_begin(int projective, uint8_t *zeta) {
     forest.first=forest.draw.vertex_count;
     forest.collecting=1;
     const uint8_t *data=(const uint8_t*)xbox_GetMemoryOffset()+t->offset;
+#ifdef TA_CAMERA_BLEND
+    if(camera==10) {
+        data=camera_image(data,camera_palette(t));
+        bytes=65536;
+    }
+#endif
     unsigned slot=0;
     while (slot<forest.materials && (
            ((forest.blendMask>>slot)&1)!=(blend==1) || ((forest.bc3Mask>>slot)&1)!=bc3 || forest.biases[slot]!=bias ||
            memcmp(&spec,&forest.states[slot],sizeof(spec)) ||
+#ifdef TA_BATCH_LOCAL
+#ifdef TA_CAMERA_BLEND
+           (camera==10 ? memcmp(data,forest.copies[slot],bytes) :
+           material_differs(slot,data,bytes)))) ++slot;
+#else
+           material_differs(slot,data,bytes))) ++slot;
+#endif
+#else
            memcmp(data,forest.copies[slot],bytes))) ++slot;
+#endif
     if (slot==forest.materials) {
         forest.states[slot]=spec;
         forest.biases[slot]=bias;
         if (blend==1) forest.blendMask|=1u<<slot;
         if (bc3) forest.bc3Mask|=1u<<slot;
+#ifdef TA_BATCH_LOCAL
+        materialSource[slot]=data;
+        materialSize[slot]=bytes;
+#endif
         memcpy(forest.copies[slot],data,bytes);
         forest.textures[slot]=forest.copies[slot];
         ++forest.materials;
@@ -685,6 +879,18 @@ static void forest_end(uint8_t *zeta) {
     forest_flush();
 }
 
+#ifdef TA_ADDRESS_TARGETS
+// Exclude software comparison buffers, which have no guest address.
+int forest_addresses(const uint32_t *c,const uint32_t *z,uint32_t *key) {
+    uintptr_t base=(uintptr_t)xbox_GetMemoryOffset();
+    if((uintptr_t)c!=base+forest.offset || (uintptr_t)z!=(uintptr_t)forest.zeta ||
+       (uintptr_t)z<base || (uintptr_t)z-base>UINT32_MAX || forest.pitch!=2560) return 0;
+    key[0]=forest.offset;
+    key[1]=(uint32_t)((uintptr_t)z-base);
+    key[2]=forest.flips;
+    return 1;
+}
+#endif
 static void forest_flush(void) {
     if (!forest.batches) { screen.mode=0; return; }
     if (screen.mode) {
@@ -694,13 +900,22 @@ static void forest_flush(void) {
         } else
 #endif
         screen.count[screen.mode-3]+=forest.batches;
+#ifdef TA_TARGET_WATCH
+        watch_write((uint8_t*)xbox_GetMemoryOffset()+screen.dst,3,screen.mode);
+#endif
         if (forest.enabled) screen_publish();
+#ifdef TA_TARGET_WATCH
+        watch_write((uint8_t*)xbox_GetMemoryOffset()+screen.dst,4,screen.mode);
+#endif
         ++forest.groups;
         forest.draws+=forest.batches;
         forest.batches=screen.mode=0;
         return;
     }
     uint8_t *zeta=forest.zeta;
+#ifdef TA_BATCH_LOCAL
+    check_sources();
+#endif
     if (forest.sample==1) fprintf(stderr,"[forest] flush %u size=%u offset=%x z=%p\n",forest.batches,forest.draw.texture_width,forest.offset,zeta);
     if (forest.draw.mip_count>1) {
         forest.mipDraws+=forest.batches;
@@ -728,6 +943,38 @@ static void forest_flush(void) {
         static uint32_t ref[2][608*464];
         if (forest.splitCount && forest.cuts[forest.splitCount-1]==forest.batches) --forest.splitCount;
         forest.joined+=forest.splitCount;
+#if defined(TA_BATTLE) && !defined(TA_BATTLE_SPEED)
+        // Replay sampled wide groups as ordered 512-draw segments using
+        // identical material snapshots, before publishing either plane.
+        static unsigned wideSamples;
+        static uint32_t wideRef[2][640*464];
+        int checkWide=forest.batches>512 && (wideSamples<4 || forest.flips%97==0);
+        if (checkWide) {
+            ++wideSamples;
+            // The live path uses 2560-byte rows. The packed paired
+            // planes are neither the input nor the output in this mode.
+            // Software sample draws already changed guest memory. Use the
+            // pre-draw snapshot that the combined GPU submission will read.
+            if (battle_check) memcpy(wideRef,battle_copy,sizeof(wideRef));
+            else {
+                memcpy(wideRef[0],(uint8_t*)xbox_GetMemoryOffset()+forest.offset,sizeof(wideRef[0]));
+                memcpy(wideRef[1],zeta,sizeof(wideRef[1]));
+            }
+            unsigned vertex=0;
+            for(unsigned begin=0;begin<forest.batches;begin+=512) {
+                unsigned count=forest.batches-begin;
+                if(count>512) count=512;
+                PgraphProjectiveDraw part=forest.draw;
+                part.vertex_count=0;
+                for(unsigned i=0;i<count;i++) part.vertex_count+=forest.counts[begin+i];
+                if (forest_submit(&part,forest.vertices+vertex,forest.textures,
+                    wideRef[0],wideRef[1],forest.materials,forest.slots+begin,count,forest.counts+begin,
+                    forest.bias,forest.blend,forest.states,forest.biases,forest.bc3Mask,forest.blendMask)<0)
+                    forest_fail("wide reference");
+                vertex+=part.vertex_count;
+            }
+        }
+#endif
         if (forest.paired && forest.splitCount) {
             memcpy(ref,forest.planes,sizeof(ref));
             unsigned begin=0, vertex=0;
@@ -759,6 +1006,20 @@ static void forest_flush(void) {
         if (battle_check) battle_compare();
 #endif
 #if TA_CHAIN
+#if defined(TA_BATTLE) && !defined(TA_BATTLE_SPEED)
+        if (checkWide) {
+            const uint32_t *actualColor=battle_check ? battle_copy[0] :
+                (uint32_t*)((uint8_t*)xbox_GetMemoryOffset()+forest.offset);
+            const uint32_t *actualDepth=battle_check ? battle_copy[1] : (uint32_t*)zeta;
+            for (unsigned y=16;y<464;y++) {
+                unsigned start=y*640+32;
+                if (memcmp(wideRef[0]+start,actualColor+start,576*4) ||
+                    memcmp(wideRef[1]+start,actualDepth+start,576*4))
+                    forest_fail("wide color/depth differs from split draws");
+            }
+            fprintf(stderr,"[wide-match] flip=%u batches=%u vertices=%u\n",forest.flips,forest.batches,forest.draw.vertex_count);
+        }
+#endif
         if (forest.paired && forest.splitCount && memcmp(ref,forest.planes,sizeof(ref))) {
             for(unsigned p=0;p<2;p++) {
                 unsigned n=0;

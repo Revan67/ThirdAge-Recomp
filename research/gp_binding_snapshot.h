@@ -276,11 +276,10 @@ static bool thirdage_gp_lock_snapshot_impl(MCPXAPUState *d, uint32_t table,
     if (valid && !replay && compact_capture && getenv("THIRDAGE_GP_COMMAND_EXEC")) {
         uint8_t command_result[24], current[0x2d78], current_pram[0x2000];
         uint64_t current_epoch = 0;
-        const char *mute = getenv("RECOMP_AUDIO_MUTE");
         const char *publish = getenv("THIRDAGE_GP_COMMAND_PUBLISH");
         TaGpCommandReplay command = {
             .request = bytes, .pram = paired, .result = command_result, .epoch = *epoch,
-            .publish = mute && !strcmp(mute, "1") && publish && !strcmp(publish, "1"),
+            .publish = publish && !strcmp(publish, "1"),
         };
         command.vm = thirdage_gp_replay_command(bytes, paired, command_result,
                                                 &command.probe, &command.timeline);

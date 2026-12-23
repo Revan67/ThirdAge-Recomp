@@ -1,9 +1,33 @@
+#include "depth_diff.hpp"
 #include "forest_options.h"
 #include "projective.hpp"
 #include <memory>
+#ifdef TA_ADDRESS_TARGETS
+#include "address_targets.hpp"
+#endif
 #include "screen_reduce.hpp"
 
 static Context& forest_context() { static Context ctx; return ctx; }
+#ifdef TA_AY8
+extern "C" int forest_ay8(const BYTE *params,const BYTE *u,const BYTE *v,const BYTE *y,UINT *dest) {
+    try {
+        auto& ctx=forest_context();
+        static ScreenReduce<false,false,true> pass(ctx);
+        static BYTE input[493056];
+        memcpy(input,params,512);
+        memcpy(input+512,u,81920);
+        memcpy(input+82432,v,81920);
+        memcpy(input+164352,y,327680);
+        for(UINT i=0;i<256;++i){
+            float f=i/255.0f;
+            memcpy(input+492032+i*4,&f,4);
+        }
+        PgraphProjectiveDraw d{};
+        pass.run(ctx,d,nullptr,input,dest);
+        return 1;
+    } catch(...) { return 0; }
+}
+#endif
 #include "depth_mask.hpp"
 #if TA_CHAIN >= 2
 // Keep the graphics output on the device. The compute reader uses the
@@ -123,6 +147,251 @@ extern "C" double forest_submit(const PgraphProjectiveDraw* state,
             return elapsed;
         }
 #endif
+#ifdef TA_LIVE_VP
+        liveEnabled=false;
+        if(depth && slots==liveSlots && liveStream.draws){
+            static unsigned total, groups;
+            total+=liveStream.draws;
+            if(++groups==1 || groups%1000==0)
+                fprintf(stderr,"[live-vp] flip=%u groups=%u draws=%u\n",liveFlip,groups,total);
+#if defined(TA_CHECK_VP) || defined(TA_COMPARE_FIXED_GPU)
+            static UINT compare[3][640*464];
+            bool sample=groups<=8 || groups%127==0;
+#ifdef TA_COMPARE_FIXED_GPU
+            unsigned nf=0;
+            for(UINT j=0;j<batches;j++) if(liveStream.ranges[j].count && liveStream.ranges[j].fixed) ++nf;
+            static unsigned eligible;
+            sample=nf && (++eligible<=8 || eligible%71==0);
+            if(sample) fprintf(stderr,"[fixed-gpu] flip=%u groups=%u fixed=%u\n",liveFlip,eligible,nf);
+#endif
+            if(sample){
+                memcpy(compare[0],color,sizeof(compare[0]));
+                memcpy(compare[1],depth,sizeof(compare[1]));
+                memcpy(compare[2],depth,sizeof(compare[2]));
+                draw(context,*resources,*state,vertices,textures[0],compare[0],compare[1],
+                     std::vector<UINT>(counts,counts+batches),textures,materials,slots,bias,blend!=0,additiveDepth,
+                     states,biases,bc3Mask,blendMask,0,false,factor);
+            }
+#endif
+            liveEnabled=true;
+#ifdef TA_STAGE_COST
+            // Differential GPU timestamp measurements, never guest output.
+            if(groups%13==1 && state->height==464 && state->width==608 && !verify){
+                static UINT c[640*464],z[640*464];
+                double us[4];
+                unsigned tris[3]={};
+                for(UINT j=0;j<batches;j++){
+                    const auto &r=liveStream.ranges[j];
+                    if(r.count) tris[r.fixed]+=r.count/3;
+                }
+                bool armed=flight.arm;
+                flight.arm=false;
+                for(unsigned i=0;i<4;i++){
+                    unsigned k=(groups/13)%2?3-i:i;
+                    replayStage=k+1;
+                    for(unsigned y=0;y<464;y++){
+                        memcpy(c+640*y,color+640*y,2432);
+                        memcpy(z+640*y,depth+640*y,2432);
+                    }
+                    us[k]=draw(context,*resources,*state,vertices,textures[0],c,z,
+                        std::vector<UINT>(counts,counts+batches),textures,materials,slots,bias,blend!=0,additiveDepth || blend==3 || blend==4,
+                        states,biases,bc3Mask,blendMask,0,false,factor);
+                }
+                replayStage=0;
+                flight.arm=armed;
+                fprintf(stderr,"[stage] %u %u %u %u %u %.3f %.3f %.3f %.3f\n",liveFlip,batches,tris[0],tris[1],tris[2],us[0],us[1],us[2],us[3]);
+            }
+#endif
+#ifdef TA_PROFILE_RCP
+            // Four independent draws with identical guest inputs and starting planes.
+            // Keep the production draw last and publish only that result.
+            if(groups%17==1){
+                static UINT c[640*480],z[640*480];
+                if(state->height>480) throw std::runtime_error("profile dimensions");
+                double us[4];
+                bool reverse=(groups/17)%2;
+                LARGE_INTEGER stamp;
+                QueryPerformanceCounter(&stamp);
+                for(int i=0;i<4;i++){
+                    bool prior=((i==1 || i==2)!=reverse);
+                    memcpy(c,color,2560*state->height);
+                    memcpy(z,depth,2560*state->height);
+                    auto swap=[&]{
+                        context.liveOpaque.Swap(context.priorOpaque);
+                        context.liveBlend.Swap(context.priorBlend);
+                    };
+                    if(prior) swap();
+                    us[i]=draw(context,*resources,*state,vertices,textures[0],c,z,
+                        std::vector<UINT>(counts,counts+batches),textures,materials,slots,bias,blend!=0,additiveDepth || blend==3 || blend==4,
+                        states,biases,bc3Mask,blendMask,0,false,factor);
+                    if(prior) swap();
+                }
+                fprintf(stderr,"[rcp] %lld %u %u %u %d %.4f %.4f %.4f %.4f\n",stamp.QuadPart,
+                    liveFlip,liveStream.draws,liveStream.indexCount,int(reverse),us[0],us[1],us[2],us[3]);
+            }
+#endif
+            Surface *residentColor=nullptr,*residentDepth=nullptr;
+#ifdef TA_ADDRESS_TARGETS
+            static AddressTargets cache;
+            AddressTargets::Pair pair;
+            if(!verify && state->width==608 && state->height==464){
+                pair=cache.acquire(context,color,depth);
+                residentColor=pair.color;
+                residentDepth=pair.depth;
+            }
+#endif
+            bool packSync=false;
+#ifdef TA_SYNC_RUNS
+            packSync=!flight.arm && batches>=256 && batches<=2048 && state->height==464 &&
+                     state->width==608 && state->depth_write && factor<0 && !verify;
+#endif
+#ifdef TA_RESIDENT_CHECK
+#ifdef TA_VERIFY_ASYNC
+            flight.compare=flight.arm && groups%83==0 && state->height==464 && state->width==608 && state->depth_write && factor<0 && !verify;
+            bool replaySync=packSync;
+#if defined(TA_SCHEDULE_DEPTH) || defined(TA_SYNC_REGIONS) || defined(TA_ADDRESS_TARGETS)
+            replaySync|=!flight.arm && groups%11==0 && state->height==464 &&
+                        state->width==608 && factor<0 && !verify;
+#endif
+#ifdef TA_ADDRESS_TARGETS
+            if(pair.prior[0] || pair.prior[1]){
+                if(flight.arm) flight.compare=true;
+                else replaySync=true;
+            }
+#endif
+            if(flight.compare || replaySync){
+                for(unsigned y=0;y<464;y++){
+                    memcpy(flight.reference[0]+640*y,color+640*y,2432);
+                    memcpy(flight.reference[1]+640*y,depth+640*y,2432);
+                }
+                flight.arm=false;
+#ifdef TA_FAST_CLIP
+                context.swapClip();
+#endif
+#ifdef TA_TARGET_REGIONS
+                // Independent forced upload, leaving the candidate cache intact.
+                auto shape=*state;
+                shape.vertex_count=resources->capacity;
+                BatchResources baseline(context,shape,resources->defaultFormat);
+#else
+                resources->target.published=false;
+                auto& baseline=*resources;
+#endif
+                draw(context,baseline,*state,vertices,textures[0],flight.reference[0],flight.reference[1],
+                    std::vector<UINT>(counts,counts+batches),textures,materials,slots,bias,blend!=0,additiveDepth || blend==3 || blend==4,
+                    states,biases,bc3Mask,blendMask,0,
+#if defined(TA_SCHEDULE_DEPTH) || defined(TA_SYNC_REGIONS) || defined(TA_ADDRESS_TARGETS)
+                    true, // Keep the reference on one list and read both planes.
+#else
+                    false,
+#endif
+                    factor);
+#ifdef TA_FAST_CLIP
+                context.swapClip();
+#endif
+                flight.arm=flight.compare;
+            }
+#endif
+            auto &rt=residentColor ? *residentColor : resources->target;
+            auto &zt=residentDepth ? *residentDepth : resources->depthTarget;
+            unsigned oldC=rt.hits,oldZ=zt.hits;
+#ifdef TA_VERIFY_RESIDENT
+            static UINT original[2][640*464];
+            bool replay=(groups%89==0 && state->height==464 && !verify);
+            if(replay) for(unsigned y=0;y<464;y++){
+                memcpy(original[0]+640*y,color+640*y,2432);
+                memcpy(original[1]+640*y,depth+640*y,2432);
+            }
+#endif
+#endif
+            double elapsed=draw(context,*resources,*state,vertices,textures[0],color,depth,
+                    std::vector<UINT>(counts,counts+batches),textures,materials,slots,bias,blend!=0,additiveDepth || blend==3 || blend==4,
+                    states,biases,bc3Mask,blendMask,0,false,factor,packSync,residentColor,residentDepth);
+#ifdef TA_ADDRESS_TARGETS
+            cache.record(pair);
+#endif
+#if defined(TA_VERIFY_ASYNC) && defined(TA_SYNC_RUNS)
+            if(replaySync){
+                for(unsigned y=0;y<464;y++)
+                    if(memcmp(color+640*y,flight.reference[0]+640*y,2432) ||
+                       memcmp(depth+640*y,flight.reference[1]+640*y,2432))
+                        throw std::runtime_error("synchronous packing mismatch");
+                fprintf(stderr,"[sync-match] flip=%u batches=%u\n",liveFlip,batches);
+            }
+#endif
+#ifdef TA_RESIDENT_CHECK
+            static unsigned keptC,keptZ;
+            bool kept=rt.hits!=oldC || zt.hits!=oldZ;
+            keptC+=rt.hits-oldC; keptZ+=zt.hits-oldZ;
+            if(groups%1000==0) fprintf(stderr,"[resident] flip=%u groups=%u color=%u depth=%u\n",liveFlip,groups,keptC,keptZ);
+#ifdef TA_VERIFY_RESIDENT
+            if(replay && kept){
+                rt.published=zt.published=false;
+                draw(context,*resources,*state,vertices,textures[0],original[0],original[1],
+                    std::vector<UINT>(counts,counts+batches),textures,materials,slots,bias,blend!=0,additiveDepth || blend==3 || blend==4,
+                    states,biases,bc3Mask,blendMask,0,false,factor);
+                for(unsigned y=0;y<464;y++)
+                    if(memcmp(original[0]+640*y,color+640*y,2432) || memcmp(original[1]+640*y,depth+640*y,2432))
+                    {
+                        for(unsigned x=0;x<608;x++){
+                            unsigned i=640*y+x;
+                            if(original[0][i]!=color[i] || original[1][i]!=depth[i]){
+                                fprintf(stderr,"[resident-fault] flip=%u xy=%u,%u color=%08x/%08x depth=%08x/%08x\n",liveFlip,x,y,original[0][i],color[i],original[1][i],depth[i]);
+                                break;
+                            }
+                        }
+                        throw std::runtime_error("resident replay mismatch");
+                    }
+                fprintf(stderr,"[resident-match] flip=%u\n",liveFlip);
+            }
+#endif
+#endif
+            liveEnabled=false;
+#ifdef TA_COMPACT_TIMING
+            static FILE* timing;
+            if(!timing){
+                std::string path=std::string(getenv("TA_FOREST_DIR"))+"/indexed.csv";
+                timing=fopen(path.c_str(),"wb");
+                if(!timing) throw std::runtime_error("indexed profile open");
+                fprintf(timing,"flip,direct,crossing,program,batches,gpu_us\n");
+            }
+            unsigned indices[3]={};
+            for(UINT j=0;j<batches;j++){
+                const auto& range=liveStream.ranges[j];
+                if(range.count) indices[range.fixed]+=range.count;
+            }
+            fprintf(timing,"%u,%u,%u,%u,%u,%.3f\n",liveFlip+1,indices[2],indices[1],indices[0],batches,elapsed);
+#endif
+#if defined(TA_CHECK_VP) || defined(TA_COMPARE_FIXED_GPU)
+            if(sample){
+                DepthDiff diff;
+                unsigned changed=0, beyond=0, peak=0, zd=0, zp=0,st=0;
+                for(unsigned y=16;y<464;y++) for(unsigned i=y*640+32;i<y*640+608;i++){
+                    changed+=compare[0][i]!=color[i];
+                    unsigned worst=0;
+                    for(unsigned shift=0;shift<32;shift+=8){
+                        unsigned e=abs(int((compare[0][i]>>shift)&255)-int((color[i]>>shift)&255));
+                        if(e>worst)worst=e;
+                    }
+                    beyond+=worst>2;if(worst>peak)peak=worst;
+                    unsigned z=abs(int(compare[1][i]>>8)-int(depth[i]>>8));
+                    zd+=z!=0;if(z>zp)zp=z;
+                    diff.add(i,compare[2][i],compare[1][i],depth[i]);
+                    st+=((compare[1][i]^depth[i])&255)!=0;
+                }
+                fprintf(stderr,"[vp-diff] flip=%u draws=%u changed=%u beyond=%u peak=%u depth=%u zpeak=%u stencil=%u\n",
+                    liveFlip,liveStream.draws,changed,beyond,peak,zd,zp,st);
+                if(diff.peak){
+                    unsigned i=diff.index;
+                    fprintf(stderr,"[vp-depth] group=%u flip=%u refOnly=%u liveOnly=%u both=%u sharedPeak=%u peakXY=%u,%u initial=%u ref=%u live=%u\n",
+                        groups,liveFlip,diff.referenceOnly,diff.translatedOnly,diff.both,diff.sharedPeak,
+                        i%640,i/640,compare[2][i]>>8,compare[1][i]>>8,depth[i]>>8);
+                }
+            }
+#endif
+            return elapsed;
+        }
+#endif
         return draw(context,*resources,*state,vertices,textures[0],color,depth,
                     std::vector<UINT>(counts,counts+batches),textures,materials,slots,bias,blend!=0,additiveDepth || blend==3 || blend==4,
                     states,biases,bc3Mask,blendMask,0,false,factor);
@@ -136,6 +405,23 @@ extern "C" double forest_submit(const PgraphProjectiveDraw* state,
 #ifdef TA_STEADY
 extern "C" void forest_metrics(UINT64* row) {
     auto& ctx=forest_context();
+#if defined(TA_CAMERA_BLEND) && defined(TA_ASYNC)
+    // One final submission per serial. Split and early-target modes
+    // issue an additional copy-only call per queued release.
+    static unsigned measuredFlip;
+#ifdef TA_EE_SUBMIT
+    if(((measuredFlip+1)&7)==0 && ctx.foldedCalls)
+        fprintf(stderr,"[ee-submit] %u %llu %llu %llu\n",measuredFlip+1,ctx.serial,ctx.copyCalls,ctx.foldedCalls);
+#endif
+    if((++measuredFlip & 7)==0 && flight.queued)
+        fprintf(stderr,"[queue-count] %u %llu %u\n",measuredFlip,ctx.serial,flight.queued);
+#endif
+#ifdef TA_DRAW_COST
+    ++ctx.measured; ctx.ordinal=0;
+#endif
+#ifdef TA_SCHEDULE_COST
+    ctx.clockFrame();
+#endif
     row[0]=ctx.serial; row[1]=ctx.stageTicks; row[2]=ctx.fenceTicks; row[3]=ctx.unpackTicks; row[4]=outside;
 }
 #endif

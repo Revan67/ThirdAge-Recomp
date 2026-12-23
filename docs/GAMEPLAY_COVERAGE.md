@@ -1,4 +1,10 @@
-# Roadmap phases4–6: coverage and preparation — 2026-11-03
+# Gameplay coverage
+
+The December 23 muted route confirmed exploration and a roadside chest
+reward. Next verify both sticks, the next encounter and cold save/reload.
+See the [active roadmap](PLAYABILITY_ROADMAP.md).
+
+## Historical preparation — November 3, 2026
 
 These are the phases in the six-phase user-facing roadmap: exploration/saves,
 presentation/audio and broader coverage. They are not claimed complete. The
@@ -59,19 +65,19 @@ effects onset/termination and pause/resume. Compare equivalent movie/scene/battl
 milestones for A/V drift. Later areas may expose different shaders/materials.
 No new presentation, listening or synchronization pass is claimed.
 
-## Phase6: coverage matrix
+## Current coverage matrix
 
 | Route | Current disposition | Required evidence |
 | --- | --- | --- |
 | Preserved startup/menu playback | Historical scoped pass | Retain exact reference; recheck candidate before promotion |
-| Native menu selection | Historical muted observation | Confirm mapping/release behavior in live candidate |
-| New Game/opening content/first battle | Scoped muted pass through target confirmation, 0 HP, Idrial's cinematic and Adventure Mode. Starting party and battle presentation can differ from xemu | Repeat the reference route and stabilize tutorial presentation and frame pacing |
-| Exploration/event/area transition | Basic movement verified after the tutorials. Route test reached the forest ravine with a chest visible across it | Verify passage, the next Orc encounter, and arrival at the first save point |
+| Native menu selection | Physical USB New Game and first Attack confirmed in a separate test | Check sustained physical input and release during exploration |
+| New Game/opening content/first battle | Muted Attack, scripted defeat, Idrial and Adventure Mode verified | Retain as regression checks and monitor battle reveal |
+| Exploration/event/area transition | Moved beyond the clearing, opened the roadside chest and saw the shield reward | Verify the next encounter, area transition and first save point |
 | Save/quit/relaunch/load | Unverified | Persisted game-state comparison, not just host file round-trip |
 | Party/ability/equipment changes and later battles | Unverified | Correct costs, targets, effects, rewards and continuity |
 | Later scripted content/end-game progression | Unverified | Extend named route coverage; no extrapolation from first area |
 | Repeated scene/battle/save cycles | Unverified | Stable state/resources and no hangs or accumulating A/V drift |
 
-Preserved playback and gameplay executable hashes remain1D263A84… andF5C1D3DC…
+Historical November check. Playback and gameplay hashes were 1D263A84… and F5C1D3DC…
 respectively (full identities in NATIVE_AUDIO_CANDIDATE.md). Source flush fix
 is not in those binaries. No ACK/passthrough/gate changes, commit or push.

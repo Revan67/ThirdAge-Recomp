@@ -1,5 +1,12 @@
 # New Game transition / tone investigation — October 23, 2026
 
+## Current route
+
+The separate muted diagnostic reached the roadside chest in Eregion.
+See [the exploration run](#muted-exploration-beyond-the-clearing-af5wzc_9)
+and [the xemu comparison](#muted-new-game-through-idrial-comparison).
+The earlier transition stalls below refer to the builds under test then.
+
 ## Bounded follow-up: guest-state snapshot
 
 **OBSERVED / IMPLEMENTATION / TEST RESULT (2026-10-23):** User completed the
@@ -3864,3 +3871,371 @@ dump/analysis/party-reset-default-tutorial-l3lbbwpe. The tested
 separate executable SHA-256 is
 04ED35DEFE2C3A62CC2E01CE602EEC14483A8171E5F8ABDCDE47A028B3046539.
 The XboxRecomp pin and both baseline executable hashes matched.
+
+## Forest to Idrial comparison, stereo diagnostic
+
+Private native _p5tbh3e and xemu avclock.DgzPodrw (0.8.136, WSL,
+windowed, SDL dummy, disposable disk snapshot). The earlier IoIxrA3N
+tap was after the VP monitor cleared its bins. Discard those bin data.
+Corrected probe copied one 32-frame block per eight directly after
+voice dispatch, plus 256-frame monitor output, QMP clock samples,
+GPU flip writes and approximately one image per second. Native images
+are about two seconds apart. Native played Gandalf in full. Xemu
+skipped the latter portion at 382 to retain battle time. Both used
+Attack and targeted the Shadow Captain. IDs below are zero-based
+image ordinals. Match by event, not elapsed host seconds.
+
+Event | Native | Xemu
+---|---|---
+Horse and ambush | 163–182 | 383–457
+Transition | 183–192 forest then sky-like ground | 458–464 leaves then fade
+First HUD | 193 empty until 208 | 465 Attack already visible
+Attack selection | 208–216 black quad, close Berethor | 465–483 wide waterfall, both enemies, white then orange ring
+Attack / Immune | 217–218 | 484–489
+Nazgul scream / zero HP | 219–222 | 490–502 bright green effect
+Idrial visible | 227 | 515
+
+No comparable green burst in sampled native images. Sparse samples
+cannot rule out a shorter effect. Native 194–208: 59.81 presents/s,
+worst 40.31 ms, guest time ratio 1.001. Xemu 484–492 elapsed seconds:
+16.31 flip writes/s and sampled guest ratio .986. Xemu slows in effects
+(.66 sampled ratio during 510–522 s). The native ~30 s gap before
+commands is not explained by slow presentation or a stopped global
+clock. First trace battle setup, camera ownership, actor animation
+and command availability around the leaf transition. Check recurring
+audio events on the same game steps. No causal link established yet.
+
+research/d3d12/compare_battle_audio.py NATIVE XEMU reconstructs the
+same dry stereo matrix for both. At command selection native 208–214
+RMS -19.4/-20.3 dBFS vs xemu 465–473 -25.5/-24.4. Bin 10 was -21.4
+vs -20.5, while rear bins were -22.5/-23.2 vs -33.7/-31.5. During
+scream native 219–223 -13.6/-13.0 vs xemu 490–502 -15.8/-14.9.
+At Idrial 224–229 -16.8/-15.4 vs 505–518 -32.0/-34.7. Earlier
+reports of missing emulator music/dialogue remain relevant. These
+are scene samples, not matched waveforms. Xemu monitor mixes the
+voices separately and clears speaker feeds before GP. Its volume
+is not a retail calibration target. No adjustments based on it.
+
+## Battle initialization pair — timed script and event trace
+
+Private captures avclock.BUGr0yiK (windowed xemu, dummy audio, snapshot)
+and usb-tutorial-5kknxg1r (separate muted native build). Both skipped
+Gandalf in this pair. Replay research/d3d12/battle_init_report.py with
+the two directories. Diagnostic probes at 000DE619 read the guest function
+pointer before the VM call and selected argument slots. Independent entry
+probes record game events. Xemu TCG and native generated probes were
+isolated in scratch copies. Xemu stack reads outside the probe's low
+memory range yielded zeros, so use register and VM context values there.
+Times are guest vblanks relative to GetActiveEncounterID, not wall time.
+
+Milestone | xemu | native
+---|---:|---:
+Active encounter and template queried | 0 | 0
+SubscribeToEvent for 2159, events 14/17/2007 | 53 | absent
+Second 2600,1,7 SendMsg | 53 | 599
+Three delayed messages 1093/1094/1096 | 236 | 1198
+SwitchToCombatCam, leading number 2164 | 236 | absent
+ShowCombatHUD wrapper 00015D60 | 255 | 1201
+001E7FD4 then 0020B030 | 284 | 3002
+First visible commands, approximate shot | 157 | 74
+
+Both issue 501/340/1/5 before the subscription gap. Both read active
+encounter 0x83D at HUD. The native HUD-to-setup interval is 1801 blanks
+versus 29. The regular 599/599/1801 spacing suggests timeout behavior.
+No timer expiry was directly observed. Earlier script slots beyond the
+known signature are not interpreted. XBE registers SwitchToCombatCam
+at 00208F72 with target 001B7840. Xemu reaches the target body. Its
+original code calls 001899E0 with ESI=300 and ECX=42 at 001B7AC6.
+The native generated registration code retains both callback addresses
+001B4540 and 001B7840 but neither appears in its dispatch table. Neither
+was seen requested through the instrumented native call site. Adding
+entries alone is therefore unproven. Camera switch request observed,
+final camera object ownership not established.
+
+Between query and 0020B030, original event callbacks for weapon trail
+on/off (001E8400/001AF980) occur 5/3 times native and 0/0 xemu. Xemu's
+first on/off pair is after setup at +309/+382. Audio play (0018BED0)
+occurs 52 vs 7 times. All 52 native calls return to 00127F5A, and two
+ESI values account for 27 and 24. Repeated event pointers are visible.
+The count covers a longer guest interval and does not establish duplicate
+playback, event identity by sound, or a faulty mixer. Next compare script
+registration and invocation around the first event subscription, then
+follow message 300/42 and test the manager readiness gates independently.
+
+### Battle callback registration and leaf transition comparison
+
+**Original executable evidence.** In the A45CA85284A1 XBE, 00209264
+and 00208F72 supply SubscribeToEvent (001B4540) and SwitchToCombatCam
+(001B7840) to 001871F0. The targeted decompilation agrees with the XBE
+on both bodies (689 and 711 bytes through RET). Local branches remain
+inside the respective boundaries before 001B4800 and 001B7B10.
+SubscribeToEvent reaches the bitset helper 00137090. SwitchToCombatCam
+submits 300/2164/42 to 001899E0. That request alone does not prove
+which camera subsequently owns the view.
+
+**Isolated recovery.** The pinned sweep covered the bytes in larger
+spans starting at 001B4060 and 001B72D0 but omitted standalone dispatch
+entries. The isolated Release probe added both entries without splitting
+those spans. It recorded both registrations, including reinstallation,
+but neither VM request at 000DE619 nor either body during battle entry.
+No unresolved lookup for these callbacks was observed. Recovery alone
+did not restore the sequence. No event was injected.
+
+**Paired muted observation.** Offsets below are guest vblank deltas
+from GetActiveEncounterID, with origins 6534 in windowed xemu and
+5979 in native. Both submitted 501/340/1 and made 24 receiver visits
+at 001C89C0. Equal counts do not establish identical receiver state.
+
+| Milestone | xemu | Native |
+| --- | ---: | ---: |
+| Initial 2800 type 10 from return 0020416D | +1 | +0 |
+| 2800 type 11 from return 001A04D0, subtypes 0/1/2 | +53 / +232 / +278 | absent through setup |
+| VM prefix 80000006 8B 0E 80000006 | +54 | +598 |
+| SubscribeToEvent for 2159, events 14, 17, 2007 | +54 | absent |
+| 2800/1/0 from return 001C98F8 | +232 | +1197 |
+| SwitchToCombatCam and 300/2164/42 | +232 | absent |
+| Second type 10 from return 0020416D | +240 | absent |
+| Setup 0020B030 | +280 | +2997 |
+
+This agrees with the earlier native manager +7 timeout observation.
+The original type-11 producer is 001A0480, called through descriptor
+index 17 at 00014A40. The paired trace establishes ordering only.
+
+**Numeric loop defect.** A third native probe at 00174D10 recorded
+guest vblank 6583 (+598). At bytecode PC 4, opcode 800001AC, the three
+typed number slots were 1, 3, 1 (start, limit, step). The next PC was
+12, the return, skipping the body. The XBE jump table at 001756A0
+maps opcode 44 to 00175481. Both COMISS paths (00175512 and 0017551D)
+feed JBE 00175521. The first compares start against limit for this
+positive step. The generated code stored the operands but tested an
+unassigned fallback flag initialized to zero. The correct ordered
+comparison accepts 1 <= 3. The isolated test at that join uses
+!(_fca > _fcb) to include unordered JBE behavior for nontrapping
+comparisons. No loop bound, table contents or message state changed.
+The detailed probe later exited with C0000005 at guest address FFFFFFBE.
+The cause of that fault is unresolved. The comparison below uses the
+lighter paired message probe, without per-opcode logging.
+
+**Correction result, isolated only.** With both entries retained and
+only the comparison changed relative to the lighter diagnostic, the
+native query at vblank 5981 was followed by three VM requests and
+body entries at +598. The typed slots for 2159 and events 14, 17,
+2007 matched xemu in order. At +1197 the VM requested SwitchToCombatCam,
+entered the recovered body and delivered 300/2164/42 to 0020D250,
+the same receiver as xemu. The second type 10 also returned at +1197.
+This separates a dispatch coverage gap from a numeric loop translation
+error. It does not show that the camera remained correct or that sound
+levels improved. No change to the pinned compiler or playback binary.
+
+Attack was visible with the Nazgul in frame. The user reported this
+as their first sighting during combat. This is a visual milestone,
+not proof that earlier builds never drew them. All three type-11
+messages remained absent through setup (+2998). Audio play call counts
+from query to setup were 6 in xemu, 44 in the paired native baseline
+and 45 after correction. The windows are unequal and tests were muted.
+Next compare index-17 object creation and traversal before 00014A40
+on the first leaf transition, ahead of the delayed subscription.
+
+### Leaf transition trigger creation and the resource-key branch
+
+**XBE and targeted export.** The active-list walker 0001C050 calls
+001903E0. A populated slot at 001904E8 has a template at [ESI-4].
+The time window at 00190509/17 tests previous <= scheduled < next.
+00190555 compares the owner value with the threshold returned in
+XMM0 by 00014A00 (the decompiler's void prototype omits this).
+0015B3F0 uses descriptor index 17 for Trigger. Its size callback
+000DFA40 supplies B0 bytes and alignment 10 hex, 000DFA30 attaches
+the payload at +A0, and slot 00277734 names 001A0480. These targets
+were already present in the pinned dispatch table.
+
+**Muted, windowed xemu.** Relative to encounter query 7119, index 17
+crossed 1.0, 4.0 and 0.5 on the respective owner timelines. Each
+0019056D return was nonzero and its object reached 00014A40 via
+0019061B. Subtypes 0, 1, 2 of 2800 type 11 appeared at +58, +237,
++291, then setup at +293. Native with the recovered callbacks and
+numeric loop fix had no populated index-17 visits through setup
+(+3014). A second xemu capture (origin 7281) resolved Wipe_HOL01A
+and Wipe_HOL01B from return 001D6BE8, entering 001CA470 with keys
+36A5A77F/004312AF/0/0 and 36A5A77F/006A22AF/0/0. It reached setup
+at +277.
+
+**Branch test.** Both original OR paths at 001D0E3B and 001D0E44
+feed JNE 001D0E48. Either nonzero low word is sufficient to attempt
+lookup. Only a zero lower pair needs the upper-pair test. The lift
+used an unassigned zero fallback flag at the join despite both
+predecessors saving the OR result in _fa. In the isolated copy only,
+using _fa != 0 retained the upper-pair check and actual resource lookup.
+A C harness extracted both branch blocks and checked all combinations
+of seven representative word values across four words and both paths
+against the nonempty-key predicate. Baseline 96 mismatches out of
+4802, candidate zero. This test covers the predicate only.
+
+**Matched native diagnostic.** With only tracing enabled, query 5977
+requested both named wipes at +0 and +1201 with the same keys as
+xemu. Both reached 001D0E48 with nonzero OR results but neither
+reached the lookup return 001D0E64. This run stopped after both
+requests. The earlier +3014 run provides the full timeout baseline.
+
+With the single branch correction (query 7285), both keys reached
+001CA470 at +0/+343. Three distinct non-null creation returns reached
+the initial dispatch site, crossing the same 1.0, 4.0, 0.5 schedule.
+The original producer returned to 001A04D0 for all three messages.
+No trigger, message, subscription or timer was synthesized.
+
+| Guest vblanks after query | xemu resource probe | Native corrected |
+| --- | ---: | ---: |
+| 2800/0/11 and three subscriptions | 57 | 91 |
+| 2800/1/11 | 234 | 341 |
+| Camera request 300/2164/42 | 235 | 341 |
+| 2800/2/11 | 275 | 372 |
+| 0020B030 setup | 277 | 376 |
+
+Captured native frames show the leaf wipe, dark transition and
+Attack highlighted with the Nazgul visible. Muted tests establish
+no audible quality result. Between query and setup, native audio
+play calls fell from 43 in the trigger baseline to 5 vs 7 in the
+xemu resource trace. The observation windows differ. The residual
+timing difference, other restored effects and downstream battle
+progression still need validation. The pin and playback binary were
+unchanged. The fix remains in the isolated diagnostic only.
+
+### Compiler integration and fallback audit
+
+The pinned XboxRecomp working tree now recognizes two snapshot joins.
+Same-width OR producers leave their result in _fa. A merged JE/JNE can
+test that result even when different registers were written. COMISS
+producers leave operands in _fca and _fcb. The shared JBE uses
+!(_fca > _fcb), including unordered nontrapping comparisons. Mixed
+operations, unknown predecessors and unrelated flags receive no new
+inference. No guest addresses are hardcoded in either rule.
+
+The tools/recomp pytest run passed 277 tests and 103 subtests. The
+audit scanned the isolated gameplay generated chunks for commented
+fallback conditions and retranslated every containing function against
+the original XBE with the old and new merge logic. All 103 sites
+reproduced. 22 changed in 19 functions (9 OR/JNE and 13 COMISS/JBE).
+The isolated link uses those regenerated branch statements in seven
+existing diagnostic translation units, retaining their instrumentation,
+shared entries and recovered callbacks. No generated playback sources
+were overwritten.
+
+Of the 81 remaining sites, 67 occur in entry blocks, including 38
+where a linear XBE decode begins with the conditional itself. Review
+entry boundaries and incoming flags before inferring a condition.
+Four additional non-entry sites involve loop instructions. Of the
+other ten, four combine TEST and CMP (0009702C, 0013B41E, 001F08C1,
+002159CC), two have multiple TEST sources (001F5252, 0023D897), and
+0013CF39 merges COMISS for JB, a different condition. The remaining
+blocks 000BB0CD, 001178F6 and 001AED0C need separate control-flow or
+arithmetic review. This inventory counts generated sites, not confirmed
+live defects. String-loop break checks using an assigned flag were
+excluded.
+
+**Muted tutorial validation.** The image-based menu detector did not
+advance automatically. Manual diagnostic pad pulses selected New Game
+and skipped the opening movie. Relative to encounter query 9463, the
+three original type-11 messages arrived at +59/+238/+270. Subscriptions
+ran at +60, the camera request at +238 and setup at +273. This is close
+to the two xemu samples (+277/+293). The player reported smoother
+combat animation. Attack and target confirmation, Berethor at zero HP,
+Idrial's movie and revival, Adventure Mode prompts and forest movement
+after declining the optional Epic Scene were observed. No audio quality,
+save/reload or later progression claim. The owned process was stopped.
+
+**Presentation follow-up.** Both xemu references include a fully black
+sample between leaves and the battle reveal. Native shots 77 through
+79 were all RGB zero, spanning about four seconds. Shot 79 was about
+three seconds after setup. Sparse images cannot determine the exact
+continuous black duration. Investigate reveal timing separately.
+Present timestamps from shot 80 inclusive to 95 exclusive recorded
+746 presents (24.80/s), 23.38/s for 80-88 and 26.42/s for 88-95.
+Battle p95 interval 112.81 ms, maximum 391.07 ms. Forest shots 181-187
+averaged 46.67/s including stationary time. These are traced run
+measurements, not a steady 30 FPS or uninstrumented benchmark.
+
+### Battle reveal and BC2 diagnostic
+
+Two existing muted xemu captures (avclock.CzP0VBKT and avclock.1MHFX7iD)
+each sample one black image at 1 Hz before partial visibility. Exact duration
+is unresolved. Setup takes +277/+293 guest vblanks versus about +273 native.
+In muted init_flat (97jujtz1), 27 black flips around 3.44-4.09 s from
+1B7EF0 precede a separate 77 black flips (4079-4155, ~5.16-9.10 s).
+On all 77, two opaque FF000000 triangles cover the playfield. Of 945
+sample points, 439 are lit after triangle one and zero after triangle two.
+Flip 4156 has 943 lit without this pair. Trace the guest fade owner and
+blend state against xemu before changing visibility. Scene completeness
+beneath the cover is unknown.
+
+Muted present windows (shot indices, end exclusive) for original kiaaa1fx
+versus checked BC2 e8yb167z show command 73-78 vs 64-66 at 18.84 vs
+20.44 FPS and Wraith Terror 88-92 vs 73-76 at 5.25 vs 7.66 FPS
+(p95 207.19 vs 146.30 ms). Separate runs, unequal duration, no frame lock.
+The unchecked 97jujtz1 target window 69-109 held 20.04 FPS. Wraith Shout
+116-119 reached 13.60 FPS and green aftermath 121-126 only 4.88 FPS
+(max 322.31 ms) before Idrial's movie. Do not compare different attacks
+as a speedup. Rejected broader GPU additive eligibility after color errors
+up to 64 levels and visible artifacts despite matching depth/stencil.
+
+### Muted New Game through Idrial comparison
+
+Isolated y_4tb6cs, full opening movie. Reused windowed, muted xemu
+avclock.DgzPodrw for visuals (late movie skip) and avclock.CzP0VBKT for
+events. Match by milestone. Native flip samples are zero-based 80x60
+color grids on 640x480 surfaces, capped before combat. Samples 2774-2881
+show loading, 2882-2904 black, 2905 onward the landscape. No flip ID
+gap or void scene in that transition. This verifies one run only.
+
+Native / xemu screenshot indices (different sampling intervals):
+
+- Forest ride and fall 182-192 / 400-430, then confrontation and leaves
+  194-204 / 446-462.
+- Attack HUD 208 / 465. Attack and Immune 226-227 / 485-488.
+- Nazgul Scream, green burst and 0 HP 228-235 / 490-502.
+- Sword and Idrial visible 243-245 / 512-515. No audio assessment.
+
+Relative to 001B7EF0, the camera message arrived at +237 versus +235,
+setup at +272 versus +277 guest vblanks. All 28 observed 001899E0
+message triples in [+230,+620) match in order. Not a full payload
+comparison. Native black intervals on the 945-point flip grid were
+3.465-4.147 s and 5.305-9.157 s (25 and 70 flips). Each had two
+opaque black triangles. Xemu screenshot 463 is black, 464 partially
+reveals the scene, 465 shows commands. One-second snapshots cannot
+establish precise xemu blackout duration.
+
+**Mask A/B.** Same isolated init_maskprobe, muted, movie skipped.
+kgbhoutc (default) recorded 446 large opaque black triangles with
+NV097_SET_COLOR_MASK=0, depth test and depth writes enabled, stencil
+disabled. Color writes were still effective. Both black intervals
+repeated (28 and 75 flips, second 5.205-9.127 s). In myf_ed8x with
+RECOMP_NV2A_COLOR_MASK=1 the observed 184 triangles had all color
+channels disabled. Only seven black flips (9.362-10.901 s) remained.
+Image 92 shows the forest through the leaves, 93 the HUD, 94 Attack.
+This supports a color-write error in the delayed reveal. The two runs
+are event matched, not frame matched. The global switch costs substantial
+time (setup +735 vs full default +272), and eligibility checks reject
+masked GPU paths. Do not promote it on this evidence. Next validate
+zero-color writes with independent depth and stencil handling, retaining
+GPU eligibility where supported. Mask-on testing stopped at the HUD.
+
+### Muted exploration beyond the clearing (af5wzc_9)
+
+Separate init_flat, private saves. Attack, Wraith Shout, 0 HP, Idrial,
+Adventure Mode and quest prompts led to free movement. Declined optional
+Epic Scene playback. The chest across the broken span (159) remained
+unreached. Backtracking and following the uphill track triggered the
+chest tutorial (306). The roadside chest showed an A prompt (589),
+opened and displayed Berethor's 3rd Age Gondorian Scouting Shield (594).
+No equipment or persistence claim. The route continued toward the fallen
+tree and ended on the forest bend. No second battle or save prompt before
+the run deadline. No unresolved call found. Only partition, cache and
+title metadata files observed in the private save tree.
+
+The host replay counter limit was raised from 64 to 384 in the isolated
+process only after checking the matching link map, code and counter.
+Selected stick holds were shortened via the host replay end timestamp.
+159 pulses delivered. No guest state change by the test harness beyond
+input. Left-stick-only turns repeatedly hit banks and camera clipping
+(253, 515). Darkening near the chest (589) cleared after opening.
+User reported clunky movement and a slowdown in the overhead fog shot
+of mounted Berethor. Retest with continuous two-stick control before
+attributing either navigation or camera problems to guest logic.

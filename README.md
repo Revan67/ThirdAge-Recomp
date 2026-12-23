@@ -1,6 +1,6 @@
 # The Lord of the Rings: The Third Age — Recomp
 
-[![Local milestone](https://img.shields.io/badge/local%20diagnostic-Eregion%20movement%20%28muted%29-blue)](docs/STATUS.md)
+[![Local milestone](https://img.shields.io/badge/local%20diagnostic-Eregion%20chest%20%28muted%29-blue)](docs/STATUS.md)
 [![Direct3D 12](https://img.shields.io/badge/D3D12-active%20development-blue)](research/d3d12/README.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows)](https://github.com/Revan67/ThirdAge-Recomp)
 [![Original hardware](https://img.shields.io/badge/original%20hardware-Xbox-107C10?logo=xbox)](https://en.wikipedia.org/wiki/Xbox_(console))
@@ -19,7 +19,7 @@ The goal is playable native Windows execution using original legally supplied
 assets, not Xbox hardware reproduction. See the [active playability roadmap](docs/PLAYABILITY_ROADMAP.md)
 for gameplay, presentation, audio, controls and save/load acceptance criteria.
 The preserved playback build and the local gameplay diagnostic serve separate
-validation routes. The diagnostic has reached basic exploration in Eregion.
+validation routes. The diagnostic has reached free exploration and a chest reward in Eregion.
 
 This repository contains project-specific source code and research. Running the
 game requires assets from a legally owned copy. Xbox SDKs, game media, extracted
@@ -27,22 +27,28 @@ assets, generated game code, and private captures are excluded from Git.
 
 ## Workspace governance
 
-This independent project inherits [Governance v1](../../governance/README.md).
+This independent project inherits the recomp workspace governance.
 Read [project guidance](AGENTS.md) and [migration notes](docs/WORKSPACE_MIGRATION.md)
 for preserved-build safeguards and temporary old-path compatibility.
 
 ## Current status
 
 **The preserved playback build reaches the main menu with audible movies and
-menu music.** A separate local muted diagnostic completed the opening encounter,
-played Idrial's cinematic, and returned control in Eregion. The run advanced
-through the Adventure Mode prompts and followed the forest path to the ravine.
-The next Orc encounter, first save point, and audible gameplay on this
-diagnostic route remain unverified.
+menu music.** The separate muted gameplay build reached these milestones:
 
-The exploration checkpoint records local testing. It requires game-code
-generation and local diagnostic overlays. The audio-check badge records
-local regression results.
+- **New Game and tutorial battle.** Berethor attacked, reached the scripted
+  defeat and saw Idrial arrive. Control returned after the tutorial prompts.
+- **Eregion exploration.** Berethor followed the uphill path and opened a
+  roadside chest. The game displayed the 3rd Age Gondorian Scouting Shield
+  reward. Equipment changes and persistence still need verification.
+
+**Next milestone:** use a physical controller to follow the path beyond the
+chest, finish the next encounter and verify the first save after a cold start.
+[Gameplay coverage](docs/GAMEPLAY_COVERAGE.md) separates verified actions
+from open tests. These results depend on private inputs and diagnostic overlays.
+The audio badge records local regression checks.
+
+### Startup and playback
 
 - Loads the original XBE sections and resolves the title's 117 kernel imports.
 - Renders the loading ring, legal splash/logo, EA, THX and New Line movies,
@@ -62,16 +68,14 @@ build runs supported forest, battle and attack effects on the GPU. Other draws
 still use the software renderer, which also serves as our accuracy reference.
 The preserved playback build remains separate.
 
-Our target is a steady **30 FPS** through the tutorial. In one muted diagnostic
-run, the Attack menu averaged 34.25 FPS, but the Wraith confrontation averaged
-17.73 FPS. Frame pacing, camera differences and selection effects remain open.
-See the [renderer notes and measurements](research/d3d12/README.md) for the
-test conditions and limitations.
+**30 FPS remains a target.** Performance varies during the overhead forest
+shot and combat effects. The battle transition revealed a color-write problem.
+Honoring the guest mask restored the forest through the leaves but slowed
+battle setup. The global option stays off by default while we investigate
+GPU support. See [renderer measurements](research/d3d12/README.md).
 
-The next milestone is **tutorial rendering and frame pacing**. The active pass
-covers the forest scenes, first-battle camera and selection ring, and Idrial's
-cinematic through the Adventure Mode handoff. The [playability roadmap](docs/PLAYABILITY_ROADMAP.md)
-records the validation criteria.
+The [roadmap](docs/PLAYABILITY_ROADMAP.md) prioritizes progression and saves.
+Camera clipping, combat audio balance and sustained frame pacing remain open.
 
 ## Documentation
 
@@ -127,6 +131,20 @@ Generated files under `src/recomp/` are also kept local. The analysis and
 generation workflow is still being stabilized, so a fresh clone is not yet a
 one-command reproducible build. Use the matching pinned runtime revision.
 Do not substitute an arbitrary newer upstream runtime for the pinned revision.
+
+The [optional compiler patch](research/xboxrecomp-flag-joins.patch) carries
+the OR and COMISS flag fixes used for the battle transition. To reproduce
+that compiler configuration, start with a clean submodule at `d6c032e1`
+and run these commands from the project root **before** generating code:
+
+```powershell
+git -C vendor/xboxrecomp apply --check ../../research/xboxrecomp-flag-joins.patch
+git -C vendor/xboxrecomp apply ../../research/xboxrecomp-flag-joins.patch
+```
+
+This intentionally changes three compiler files locally. Skip it if already
+applied. The patch alone does not recreate the isolated gameplay build.
+
 Once those sources have been generated and the matching runtime is available, build
 with:
 

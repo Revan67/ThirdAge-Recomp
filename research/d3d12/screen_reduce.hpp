@@ -1,9 +1,9 @@
 #pragma once
 // Color-only 640x480 X8R8G8B8 -> 256x256 additive screen passes.
 // One thread owns each destination pixel and processes triangles in order.
-template<bool Flat=false, bool Pitched=false> struct ScreenReduce {
-    static constexpr UINT width=Flat?608:256, height=Flat?464:256;
-    static constexpr UINT sourceBytes=Flat?0:640*480*4, targetBytes=width*height*4;
+template<bool Flat=false, bool Pitched=false, bool AY8=false> struct ScreenReduce {
+    static constexpr UINT width=AY8?640:Flat?608:256, height=AY8?480:Flat?464:256;
+    static constexpr UINT sourceBytes=AY8?493056:Flat?0:640*480*4, targetBytes=width*height*4;
     static constexpr UINT maxVertices=48;
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> pipeline;
@@ -64,6 +64,11 @@ void reduce(uint3 id : SV_DispatchThreadID) {
     }
     result.Store(index,(dest.w<<24)|(dest.x<<16)|(dest.y<<8)|dest.z);
 })";
+#ifdef TA_AY8
+        if constexpr (AY8) shader=
+#include "ay8_shader.inc"
+        ;
+#endif
         static_assert(sizeof(PgraphProjectiveVertex)==40 &&
             offsetof(PgraphProjectiveVertex,uv)==16 && offsetof(PgraphProjectiveVertex,diffuse)==24);
         D3D12_ROOT_PARAMETER args[3]{};
@@ -93,7 +98,7 @@ void reduce(uint3 id : SV_DispatchThreadID) {
 
     double run(Context& ctx,const PgraphProjectiveDraw& d,const PgraphProjectiveVertex* vertices,
                const BYTE* source,UINT* dest) {
-        if (d.width!=width || d.height!=height || d.left!=(Flat?32:0) || d.top!=(Flat?16:0) || d.right!=width || d.bottom!=height ||
+        if constexpr (!AY8) if (d.width!=width || d.height!=height || d.left!=(Flat?32:0) || d.top!=(Flat?16:0) || d.right!=width || d.bottom!=height ||
             (!Flat && (d.texture_width!=640 || d.texture_height!=480 || d.texture_bytes!=sourceBytes)) ||
             !d.vertex_count || d.vertex_count>maxVertices || d.vertex_count%3)
             throw std::runtime_error("Invalid reduction span");
@@ -101,7 +106,7 @@ void reduce(uint3 id : SV_DispatchThreadID) {
         check(input->Map(0,nullptr,reinterpret_cast<void**>(&ptr)));
         if constexpr (!Flat) memcpy(ptr,source,sourceBytes);
         memcpy(ptr+sourceBytes,dest,targetBytes);
-        memcpy(ptr+sourceBytes+targetBytes,vertices,d.vertex_count*sizeof(*vertices));
+        if constexpr (!AY8) memcpy(ptr+sourceBytes+targetBytes,vertices,d.vertex_count*sizeof(*vertices));
         input->Unmap(0,nullptr);
         check(ctx.allocator->Reset());
         auto list=ctx.list.Get();

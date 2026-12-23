@@ -1,5 +1,12 @@
 # Native audio candidate — 2026-11-03
 
+## Current validation scope
+
+The latest Eregion chest test ran muted. It adds progression evidence only.
+The isolated per-voice rate, stereo mix and limiter experiments below
+still need combat listening and synchronization checks. The working
+playback reference and DSP removal gates remain separate.
+
 ## Command-3 contract comparison — 2026-11-28
 
 **GP register synchronization.** The local runtime now takes `d->lock`
@@ -847,3 +854,230 @@ marked sample the native result was C3961685 and xemu was 1ED7FF45.
 This shows the native update is observably different under the marked
 stimulus. The effects harness seeds X memory directly. It does not run
 the original command-2 transport, publish completion, or test live sound.
+
+### Audible tutorial diagnostic — supersedes mute-only publication
+
+The user retired the mute prerequisite. The explicit GP publication flag
+and normal execution, identity, memory, epoch and atomic write checks
+remain. D3D12 build_live.py links a private APU object to account for
+the old embedded check in the cached gameplay source. run_clock.py
+defaults to muted. --unmuted removes only the process output mute.
+
+Old audible runs 8tlp1kcv and wg3zf36k stopped after New Game with
+81708810 executed=1 matched=1 published=0. Muted 6kvynat0 and revised
+audible 6ucn4w7g published successfully. The audible run completed all
+three updates and reached exploration. Existing playback fallback remains.
+
+Listener report: clean through New Game. After Gandalf, messy or seemingly
+random sounds until Berethor attacked. Rushing sound also during combat,
+possibly river ambience. The listener described the rushing sound as
+initially normal in level, then gradually getting louder. Track active
+voice counts, per-voice gain and mix levels from onset through combat
+to distinguish a rising source level from overlapping sounds. Dialogue and effects audible, Idrial
+intro and subsequent audio sounded fine. Source and mix unverified.
+Windows session peak reached 0.99997 in forest and battle samples. This
+alone cannot identify clipping or the dominant voice. Compare active
+voices, peak and gain before and after Attack before changing levels.
+
+### Eregion voice levels and DirectSound calls
+
+Two unmuted diagnostic runs with separate saves. No output-volume edits.
+Use the D3D12 lean + bounds build with --forest-ee --ee-materials and
+--voice-levels. Add --sound-calls at build time for guest entry/FE and
+pre-filter data. run_clock.py --unmuted plus --voice-levels alone keeps
+the full opening movie (attack pulses 2 and 3). Use --sound-calls alone
+at launch for the movie skip and attack pulses 3 and 4. Record shot IDs
+from each run, as elapsed times differ. Both runs reached Idrial.
+See research/d3d12/voice_levels.py and voice_report.py. Raw captures stay
+ignored. One 32-sample frame in eight, timestamps in host QPC. Treated
+the last incomplete write as unavailable. No unbroken PCM claim.
+
+**Observed** glmqr_l8 full narration. Listener placed water onset near
+shot 167, reported pulsing before battle, intermittent sounds during
+Berethor's idle movement and loud water and scream near Idrial.
+nge1eqwu skipped narration and reproduced the rise. In [26,97) the
+latter captured 720859 entries at 119 of 337 instrumented translated
+DSOUND sites and 140229 FE methods (26 distinct). Original XBE DSOUND
+range [21C3E0,22546C). 736 entries lack a usable return word. These are
+entry and method counts, not complete stacks or every internal game
+audio producer. Game return C1040 follows the call to 21D17D. The
+FE voice-on store FE820124 is inside 221422, following the 220357 helper.
+
+**Derived** from nge1eqwu, linear RMS before final clamp. [28,32) to
+[38,40) active count 8 to 12, pair 68/69 RMS 0.1067 to 0.3646 (+10.7 dB),
+other voices 0.0244 to 0.0925, entire mix 0.1099 to 0.3753.
+No 360/364/368 volume writes, restarts or base changes on this pair
+in [28,40). 4512 sampled blocks per voice matched pre/post filtering.
+Voices 64–67 were silent. The ramp is already present after resampling,
+before filters and VP gain. Same result direction with full narration
+[162,166) to [172,174), pair 0.1058 to 0.3689.
+
+**Implementation** fallback adds the same mono sample via primary gain
+0.500 and same-side secondary 0.423 (bins 0/4 or 1/5), about +5.3 dB
+relative to primary alone. Fixed reinforcement does not explain the ramp.
+Reconstructed summed mono routes reproduce sampled output within 0.000001
+in checked windows. Offline bins 0/1 only still rose 0.0597 to 0.1982.
+This is a diagnostic comparison only. Dropping sends could silence effects.
+
+**Other events** [51,57) voices 79/81 shared base 67638 and 40256
+sample loop (~0.839 s). Identical sampled waveform offset by 1280 samples
+versus 768 in the full movie trial. A pulse candidate. [61,84) 37 starts
+on 79/81 with 14 distinct base values, plus six starts on 83. No proof
+of incorrect triggering or animation causality. Near defeat [89,90)
+peak 2.075 with 3.97% of sampled channel values beyond unity. Near
+Idrial [94,95) 70/71 dominated (0.4232 of 0.4324 RMS, residual 0.0940),
+peak 1.195 versus primary-only 0.541. Slot assignments change between
+runs. No isolated asset identification or retail loudness reference.
+Next compare the decoded rotating buffers with the original stream and
+attribute game-side play requests before changing routing or gain.
+
+### Offline source and pitch checks — nge1eqwu
+
+Correction to the earlier term "after resampling": the captured pre-filter
+signal is after voice_resample, which in this diagnostic fetches exactly
+the requested number of samples and explicitly ignores rate. No rate
+conversion occurred. No playback edit or live run for this follow-up.
+
+Use python -B research/d3d12/voice_archive.py CAPTURE ARCHIVE A:B:VOICE
+with one or more native shot intervals. It compares all 32 PCM values in
+each sampled second half of a mono block using a separate Python
+implementation of the current decoder math. An exact match establishes
+archive correspondence, not a unique offset, a hardware decoder reference
+or an asset name. Full captures remain private.
+
+Archive under Data/Game | Shots | Slots | Exact 32-sample matches per slot
+---|---|---|---:
+e01c/e01c01.sas | 28–40 | 68,69,72,73 | 4512/4512
+e01c/e01c01.sas | 65–82 | 68,69 | 6381/6381
+e01c/e01c01.sas | 94–95 | 70,71 | 380/380
+globscen.scx | 51–57 | 79,81 | 2256/2256
+e01c/e01c01.scx | 61–84 | 78,80 | 8628/8628
+
+Eight samples of 32 values per global loop needed 64-byte ONOS/TADS
+headers excluded at block splits. Both loop slots use the same archive
+data. The forest 68/69 sequence advanced by 144 bytes 4491 times and
+33208 bytes 20 times on each channel, with no backward jumps. The rise
+is in the archived signal at the sampled points, independently of the
+fallback mixer's additional gain. This does not establish retail balance.
+
+voice_report.py CAPTURE A B VOICE ... correlates FE 037C pitch writes,
+0308 envelope pitch scale and sampled cursors. Zero pitch scale observed.
+For constant signed high-word p, source Hz = 48000 * 2^(p/4096)
+under the existing VP formula. Every measured step below was 256
+source samples per 256 output samples. No change to DSP or audio output.
+
+Shots | Slots | p | Requested Hz | Observed Hz
+---|---|---:|---:|---:
+28–40 | 68,69 | 0 | 48000 | 48000
+28–40 | 72,73 | -4096 | 24000 | 48000
+51–57 | 79,81 | -4096 | 24000 | 48000
+65–82 | 68,69 | -4096 | 24000 | 48000
+65–82 | 78 | -2972 | 29028 | 48000
+65–82 | 80 | -3185 | 28000 | 48000
+94–95 | 70,71 | 0 | 48000 | 48000
+94–95 | 74,75 | -4096 | 24000 | 48000
+
+The 40256-sample global loop therefore wraps in 0.839 s versus the
+requested 1.677 s. Mistimed playback is demonstrated. Its contribution
+to the reported pulse, jitter and random effects requires an isolated
+listening comparison. Future experiments should keep per-voice phase
+through block boundaries, preserve unity playback, handle pitch changes,
+and verify cursor, loop, stop and notification behavior before promotion.
+
+## Per-voice rate diagnostic
+
+Opt in with build_live.py --voice-resample. The isolated VP uses the existing
+pitch/envelope ratio. Each slot retains a fractional interval and stereo
+history across blocks, reset on voice start and VP reset. Stretching uses
+linear interpolation at interval ends with first-sample extension. Compression
+averages the covered source intervals (box filter). This is a native model.
+It does not establish MCPX filtering. Fetches still use the existing decoder,
+loop, SSL and notifier path. Consume the inclusive EBO before advancing.
+Mix the final valid prefix with a zero-filled tail when a voice retires.
+No gain, DSP, routing or preserved playback changes.
+
+MSVC x64 test_voice_rate.py CAPTURE 28 40 used the previous prefilter PCM
+windows as a concatenated fixture. Six ratios, 4096 outputs each, maximum
+absolute error below 7.5e-8 against NumPy. Exact unity and 2:1 expansion.
+Block sizes 1, 17, 32 and 4096 agreed. Partial reads, EOF, independent
+slots, pitch change and reset passed. Exact guest notifier timing and
+arbitrary seeks remain unverified.
+
+Full movie plus battle diagnostic with --voice-levels --sound-calls,
+game audio active internally and Windows muted. Local capture 7p52jsc1.
+Shot intervals are half-open. FE pitch and cursor movement agreed.
+
+Shots | Slots | Requested Hz | Source advance per 256 outputs
+---|---|---:|---:
+163–173 | 68,69 | 48000 | 256
+163–173 | 72,73 | 24000 | 128
+184–189 | 79,81 | 24000 | 128
+184–189 | 78 | 29136 | 155 or 156
+198–208 | 78 | 28000 | 149 or 150
+198–208 | 80 | 25220 | 134 or 135
+225–228 | 70,71 | 24000 | 128
+225–228 | 74,75 | 48000 | 256
+
+voice_archive.py matched all 3758 sampled windows per forest slot against
+e01c01.sas and all 2254 per global loop slot against globscen.scx (184–190).
+Use --half for 24 kHz slots separately. It checks 16 original samples
+and 15 internal midpoints per window. Successive sampled wraps for both
+40256-frame loops alternated 1.680 and 1.67467 seconds of mixer time.
+Visual checks included the opening movie, Attack, 0 HP and Idrial (226).
+
+Residual mix issue: forest RMS rose from 0.122 (163–168) to 0.312
+(170–175) with unity-rate slots 68/69 dominant. At 218–222 the sampled
+preclip peak was 2.41 and 1.75% of channel values exceeded unity.
+Check simultaneous voice contributions and headroom before changing gain.
+No listening or retail balance claim. Diagnostic remains opt-in.
+
+## Offline headroom trace, resampled tutorial
+
+Run python -B research/d3d12/voice_headroom.py CAPTURE on local 7p52jsc1.
+Shot ranges are half-open. Replaying each voice by route, channel and
+gain reproduced the sampled pre-clamp mix within 4.8e-7. No FE headroom
+writes (0x200 through 0x280) were recorded through shot 228. This only
+covers the logged path. The VP reset initializes headroom shifts to zero.
+
+* 163–168 vs 170–175: prefilter RMS on 68 rose from .148 to .312 and
+  on 69 from .106 to .336 with unchanged eight-route gains. The archive
+  matches above support a source swell. Identifying the sound as water
+  remains a listening correlation. The all-bin fallback reinforces these
+  voices via 0/4 and 1/5. At the later left peak bins 0,4,10 contributed
+  -.512, -.432, -.231. Only bins 0/1 would yield zero overs in this window.
+* 218–222: 1661/95104 sampled channel values exceeded unity (1282 left,
+  379 right). The peak left value -2.410 came from bins 0,4,10 at
+  -1.165, -.767, -.478. Concurrent slots 74,79,90 contributed -.804,
+  -.675, -.515 across routes at that instant. Slots are reused. These
+  are not persistent sound identities. Isolating bins 0/1 offline still
+  gave 15 overs. The fallback in apu_dsp.c sums by parity and clamps
+  before int16 conversion. Removing routes is not a validated fix.
+
+Next trace the intended processing of 4/5 and 10 and stereo output
+headroom. These measurements do not establish retail DSP routing,
+hardware behavior, or continuous peak rates. No playback changes.
+
+## Native dry stereo, isolated gameplay diagnostic
+
+Build with --voice-resample --voice-stereo. For same-input comparisons add
+--voice-levels --sound-calls. The SDK 5849.17 DSound.h labels bins 0/1
+front, 2 center, 3 LFE, 4/5 rear, 10 I3DL2. Reference for channel roles
+only. In 7p52jsc1 shots 163–229, 93050 non-silent voice blocks had
+a nonzero bin 10 send. 51006 had higher right than left front gain.
+The old parity mix added every such send to the left. No active
+nonzero-gain block depended solely on LFE or effects during that window.
+
+Native policy: fold center and same-side surround at -3.01 dB relative
+to front, reserve -3.01 dB overall, exclude dedicated LFE and raw FX
+sends, link both channels at .98 peak with immediate attack and 80 ms
+exponential recovery at 48 kHz. No I3DL2 return yet. No claim of retail
+equivalence. Test_voice_stereo.c exercised individual feeds, linked
+peaks and release. voice_stereo.py checks old parity, dry matrix and
+limited output on the same data, taps 256/257/258, every eighth block.
+
+Local _p5tbh3e ran the full movie, combat and Idrial. Windows initially
+muted, user independently enabled listening. Shots 218–222 had 2374
+old over-range channel samples, 2 dry, 0 limited. Peaks 2.406/1.118/.980.
+User reported good playback through forest then imbalance or distortion.
+At 194–210 no sampled gain limiting; at 219–222 reduction averaged
+about 0.1 dB RMS. Speaker balance and synchronization remain open.

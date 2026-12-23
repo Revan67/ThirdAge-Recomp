@@ -1,0 +1,86 @@
+diff --git a/tools/recomp/lifter.py b/tools/recomp/lifter.py
+index 7c9bc51..9af7070 100644
+--- a/tools/recomp/lifter.py
++++ b/tools/recomp/lifter.py
+@@ -492,6 +492,15 @@ def _make_condition(jcc, flag_setter, flag_ops):
+     Generate a C condition expression for a jcc based on what set the flags.
+     Returns (cond_expr, description) or None.
+     """
++    if flag_setter == "__or_result_zf":
++        if jcc in ("je", "jz", "jne", "jnz"):
++            return ("(_fa == 0)" if jcc in ("je", "jz") else "(_fa != 0)"), COND_MAP[jcc][2]
++        return None
++    if flag_setter == "__comiss_join":
++        if jcc in ("jbe", "jna"):
++            # Unordered non-trapping COMISS sets both CF and ZF.
++            return "!(_fca > _fcb)", COND_MAP[jcc][2]
++        return None
+     if flag_setter == "__zf_snapshot":
+         if jcc in ("je", "jz", "jne", "jnz"):
+             return ("_zf" if jcc in ("je", "jz") else "!_zf"), COND_MAP[jcc][2]
+diff --git a/tools/recomp/test_flag_join.py b/tools/recomp/test_flag_join.py
+index fed0f4a..994071b 100644
+--- a/tools/recomp/test_flag_join.py
++++ b/tools/recomp/test_flag_join.py
+@@ -5,10 +5,12 @@ from tools.recomp.disasm import Operand
+
+ BASE = 0x10000
+
+-def translate_join(consumer=bytes.fromhex('0f95c0c3')):
++def translate_join(consumer=bytes.fromhex('0f95c0c3'), left='39d0', right='39f3'):
+     # test ecx,ecx; jz alternate; cmp eax,edx; jmp join; nop;
+     # alternate: cmp ebx,esi; join: consumer.
+-    image = bytes.fromhex('85c9740539d0eb039039f3') + consumer
++    left, right = bytes.fromhex(left), bytes.fromhex(right)
++    image = (bytes.fromhex('85c974') + bytes([len(left) + 3]) + left
++             + bytes([0xeb, len(right) + 1, 0x90]) + right + consumer)
+     config._install([config.Section('.text', BASE, len(image), 0, len(image), True)],
+                               entry_point=BASE, kernel_thunk_addr=BASE,
+                               origin='flag-join-test')
+@@ -63,3 +65,27 @@ def test_cmp_sub_join_does_not_claim_ordering_flags():
+     code = translate_cmp_sub_join(0x7C)
+     assert "_flags /* jl:" in code
+     assert "_zf" not in code
++
++
++def test_or_join_uses_executed_result():
++    # OR eax,edx / OR ecx,esi followed by a shared JNE.
++    code = translate_join(bytes.fromhex("7501c3c3"), "09d0", "09f1")
++    assert code.count("/* or result */") == 2
++    assert "if ((_fa != 0))" in code, code
++    assert "_flags /* jne" not in code
++    assert "_flags /* jo" in translate_join(bytes.fromhex("7001c3c3"), "09d0", "09f1")
++
++
++def test_comiss_join_uses_snapshot_including_unordered():
++    code = translate_join(bytes.fromhex("7601c3c3"), "0f2fc1", "0f2fc8")
++    assert code.count("/* comiss */") == 2
++    assert "if (!(_fca > _fcb))" in code, code
++    assert "_flags /* jbe" not in code
++
++
++def test_join_rejects_unknown_mixed_width_and_mixed_operation():
++    reg = lambda name: Operand(type="reg", reg=name)
++    wide = ("or", [reg("eax"), reg("ecx")])
++    assert _merge_flag_states([wide, None]) is None
++    assert _merge_flag_states([wide, ("or", [reg("cl"), reg("al")])]) is None
++    assert _merge_flag_states([wide, ("comiss", [reg("xmm0"), reg("xmm1")])]) is None
+diff --git a/tools/recomp/translator.py b/tools/recomp/translator.py
+index 856ef07..c12ff1a 100644
+--- a/tools/recomp/translator.py
++++ b/tools/recomp/translator.py
+@@ -40,6 +40,14 @@ def _merge_flag_states(states):
+     first = states[0]
+     if all(state == first for state in states[1:]):
+         return first
++    # At a join the register names may differ. Consume only snapshots
++    # emitted by every incoming path, never one predecessor's operands.
++    if all(kind == "or" and len(ops) == 2 for kind, ops in states):
++        widths = {_operand_width(ops[0]) for _, ops in states}
++        if len(widths) == 1 and None not in widths:
++            return ("__or_result_zf", [])
++    if all(kind == "comiss" and len(ops) == 2 for kind, ops in states):
++        return ("__comiss_join", [])
+     # CMP snapshots its operands, and SUB snapshots its result.
+     # Both can publish a common ZF without conflating their other flags.
+     kinds = {kind for kind, _ in states}

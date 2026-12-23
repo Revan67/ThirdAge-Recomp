@@ -5,7 +5,11 @@ static uint32_t battle_copy[2][640*464];
 static void battle_start(unsigned kind, uint8_t *zeta) {
     battle_kind=kind;
 #ifdef TA_BATTLE_SPEED
+#ifdef TA_VERIFY_BLEND
+    battle_check=kind>=10 && forest.flips%7==0;
+#else
     battle_check=0;
+#endif
 #else
     // The short attack burst can fall entirely between periodic checks.
     static unsigned particleSamples[4];

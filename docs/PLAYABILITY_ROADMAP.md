@@ -1,46 +1,30 @@
 # Native Windows playability roadmap
 
-**Current rendering priority.** Compare completed D3D12 tutorial frames with
-software output and xemu references, then verify consistent 33.33 ms frame
-delivery and animation timing through battle and the return to exploration.
-[Measurements](../research/d3d12/README.md) cover selected windows only.
+**Current priority:** complete the next Eregion encounter and verify a
+save across a fresh launch. Rendering issues that obstruct navigation,
+combat or readable prompts take priority over general frame pacing.
 
 Decision date: 2026-11-02. Planning realignment, not a new implementation result.
 Inherits canonical GAME_RECOMP_PROFILE v1.2. The deliverable is the original
 game playable as native compiled Windows code using legally supplied original
 assets, not an Xbox hardware reproduction or whole-system-emulator launcher.
 
-## Active gate — Tutorial rendering and frame pacing
+## Active gate — Eregion progression and persistence
 
-The December 13 checkpoint established basic exploration after Idrial's
-cinematic. Stabilize presentation from the opening forest sequence through the
-first encounter, Idrial's cinematic, and the first Adventure Mode prompts
-before expanding gameplay, save/load or subsystem work. Preserve the exact
-working playback binaries and the separate muted route.
+1. **Navigate with both sticks.** Repeat the forest route with physical USB
+   input. Check camera rotation, release, movement around bends and visibility
+   near foliage and the chest. The scripted route confirmed a shield reward.
+2. **Complete the next encounter.** Record encounter entry, party and targets,
+   player and enemy turns, victory, rewards and return to exploration.
+3. **Prove persistence.** Use a new slot in private storage. Exit fully,
+   reload and compare location, party, inventory and progression. Do not
+   count title metadata or the presence of a save point as a successful save.
 
-1. **Measure a repeatable baseline.** Pin the tested graphics options and
-   use muted, isolated native runs and windowed xemu references. Match scene
-   or command milestones and note party differences. Record distinct
-   presented frames, guest flip submissions, host frame-time distributions
-   and scene duration separately. Collect a low-instrumentation control
-   before applying the existing render and pushbuffer timing sidecars.
-2. **Isolate visible differences.** Attribute the opaque black area beneath
-   the battle ring to a specific draw and compare its source RGBA, alpha/depth
-   state, destination and blend. Trace the battle camera separately using an
-   identified common draw at a matching camera update. Recheck forest geometry,
-   character materials and tutorial text as each change is tried.
-3. **Verify before moving on.** Repeat the matched route after each change.
-   Require readable tutorial panels, correct ring compositing and useful battle
-   framing, plus a repeatable cadence improvement in the slow scenes without
-   new stalls or loss of input and cinematic-to-exploration progression. Set
-   any numeric cadence target after measuring the reference and control.
-   The next Orc encounter and first save point remain the subsequent route.
-
-Existing evidence gives approximately 2.12 guest flip submissions per second
-over one sampled Idrial interval. An earlier forest sample spent 24.610 of
-30.414 seconds in CPU projective rasterization. These scoped measurements
-do not establish display FPS or the bottleneck in every tutorial phase.
-The [project status](STATUS.md) records the checkpoint scope.
+Keep the preserved playback build separate. Sustained 30 FPS remains a
+goal. Recheck the overhead fog shot, Wraith effects, delayed reveal and
+audio balance when retesting presentation. Keep the global color mask
+experimental until D3D12 paths handle masked draws efficiently.
+See [measurements](../research/d3d12/README.md) and [status](STATUS.md).
 
 ## Broader playability acceptance routes
 
@@ -138,7 +122,14 @@ next discriminating question, not a relocated ACK. Tasks2/3 remain pending.
 No runtime edits, worker execution, builds or new game/GPU tests were performed
 for this realignment. Historical evidence and prior decisions remain intact.
 
-### Open presentation defect — Eregion pre-intro world flash
+## Presentation follow-up
+
+December 23 follow-up. The sampled loading-to-landscape transition showed
+no void scene. Keep it in regression checks. The first battle now shows
+enemies and the Attack command. The longer blackout improved when the
+renderer honored the guest color mask. See [evidence](NEW_GAME_TRANSITION.md).
+
+### Historical observation — Eregion pre-intro world flash
 
 Track the brief sky-only world frame with a suspended character between the
 Eregion loading screen and the pre-rendered intro as non-retail behavior to
@@ -172,7 +163,7 @@ scene still advanced. Measure distinct presented guest frames and host
 draw cost on this same route, then compare against a low-instrumentation
 build. The reported range is a visual estimate.
 
-### Open presentation defect — first-battle rendering
+### Historical observation — first-battle rendering
 
 The user reported incorrect gameplay rendering during the muted
 RegisterEvent retry on 2026-12-12. The native capture separately

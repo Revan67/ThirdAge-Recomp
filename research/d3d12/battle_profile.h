@@ -6,15 +6,21 @@ static struct {
 } observation;
 static void observe_flip(void) {
     static FILE *fp;
+    static LARGE_INTEGER hz;
     static unsigned seq;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     if(!fp) {
-        char path[1024]; LARGE_INTEGER hz;
+        char path[1024];
         QueryPerformanceFrequency(&hz);
         snprintf(path,sizeof(path),"%s/frameclock.bin",forestOptions.TA_FOREST_DIR);
         fp=fopen(path,"wb");
         if(!fp) abort();
+#ifdef TA_QUIET_CLOCK
+        // Keep native handles. Bound the unflushed tail to 16 flip records.
+        static char frame_buffer[16*sizeof(observation)];
+        if(setvbuf(fp,frame_buffer,_IOFBF,sizeof(frame_buffer))) abort();
+#endif
         fwrite(&hz,sizeof(hz),1,fp);
     }
     const uint8_t *base=(const uint8_t*)xbox_GetMemoryOffset();
@@ -38,5 +44,11 @@ static void observe_flip(void) {
     memcpy(&observation.scale,base+0x2F512C,4);
     memcpy(&observation.accum,base+0x2FD290,4);
     if(!fwrite(&observation,sizeof(observation),1,fp)) abort();
+#ifdef TA_QUIET_CLOCK
+    LARGE_INTEGER written;
+    QueryPerformanceCounter(&written);
+    if(written.QuadPart-now.QuadPart>hz.QuadPart/200)
+        fprintf(stderr,"[slow-clock] %u %lld\n",seq,written.QuadPart-now.QuadPart);
+#endif
     memset(&observation,0,sizeof(observation));
 }
