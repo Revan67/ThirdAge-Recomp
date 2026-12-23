@@ -5,7 +5,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows)](https://github.com/Revan67/ThirdAge-Recomp)
 [![Original hardware](https://img.shields.io/badge/original%20hardware-Xbox-107C10?logo=xbox)](https://en.wikipedia.org/wiki/Xbox_(console))
 [![Language](https://img.shields.io/github/languages/top/Revan67/ThirdAge-Recomp)](https://github.com/Revan67/ThirdAge-Recomp)
-[![CMake](https://img.shields.io/badge/CMake-3.20%2B-064F8C?logo=cmake)](CMakeLists.txt)
+[![CMake](https://img.shields.io/badge/CMake-3.21%2B-064F8C?logo=cmake)](CMakeLists.txt)
 [![Local audio checks](https://img.shields.io/badge/local%20audio%20checks-5455%20passing-brightgreen)](docs/STATUS.md#verification)
 [![Issues](https://img.shields.io/github/issues/Revan67/ThirdAge-Recomp)](https://github.com/Revan67/ThirdAge-Recomp/issues)
 [![Last commit](https://img.shields.io/github/last-commit/Revan67/ThirdAge-Recomp)](https://github.com/Revan67/ThirdAge-Recomp/commits/main)
@@ -103,8 +103,8 @@ Camera clipping, combat audio balance and sustained frame pacing remain open.
 
 - 64-bit Windows
 - Visual Studio 2022 with the Desktop development with C++ workload
-- CMake 3.20 or newer
-- Python 3 with the runtime/tooling dependencies for local analysis and generation
+- CMake 3.21 or newer for the Visual Studio 2022 generator
+- 64-bit Python 3 and Capstone (tested with Python 3.14.5 and Capstone 5.0.7)
 - Git with submodule support
 - A legally owned North American Xbox copy of the game
 
@@ -127,32 +127,21 @@ The rest of the extracted disc filesystem belongs beneath
 `dump/game_files/` as well. Game data is intentionally excluded by
 `.gitignore` and must never be committed or redistributed.
 
-Generated files under `src/recomp/` are also kept local. The analysis and
-generation workflow is still being stabilized, so a fresh clone is not yet a
-one-command reproducible build. Use the matching pinned runtime revision.
-Do not substitute an arbitrary newer upstream runtime for the pinned revision.
-
-The [optional compiler patch](research/xboxrecomp-flag-joins.patch) carries
-the OR and COMISS flag fixes used for the battle transition. To reproduce
-that compiler configuration, start with a clean submodule at `d6c032e1`
-and run these commands from the project root **before** generating code:
+See the [Windows build guide](BUILD.md) for prerequisites, regeneration
+and troubleshooting. In a fresh checkout with the matching XBE in place:
 
 ```powershell
-git -C vendor/xboxrecomp apply --check ../../research/xboxrecomp-flag-joins.patch
-git -C vendor/xboxrecomp apply ../../research/xboxrecomp-flag-joins.patch
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install capstone==5.0.7
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Generator "Visual Studio 17 2022"
 ```
 
-This intentionally changes three compiler files locally. Skip it if already
-applied. The patch alone does not recreate the isolated gameplay build.
-
-Once those sources have been generated and the matching runtime is available, build
-with:
-
-```powershell
-cmake -S . -B build -A x64
-cmake --build build --config Release
-.\build\Release\third_age_recomp.exe
-```
+The [script](scripts/build.ps1) applies the [compiler fixes](research/xboxrecomp-flag-joins.patch)
+to a private copy of the pinned tools. The Release target is
+`build/repro/cmake/Release/third_age_recomp.exe`. The build does not
+launch the game or replace the playback executable. This clean build
+has passed compilation and linking. The gameplay results above used
+a separate diagnostic with additional local changes.
 
 Run from the repository root so the relative game-data paths resolve correctly.
 This is a development build, not an installable release. Diagnostic runs should

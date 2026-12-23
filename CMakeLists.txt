@@ -46,7 +46,8 @@ add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
 # without a manual re-configure. A plain GLOB is evaluated once at configure
 # time, so a newly generated file (an extra chunk, recomp_stubs_unresolved.c)
 # is silently left out of the build and shows up as unresolved externals.
-file(GLOB RECOMP_GEN_SOURCES CONFIGURE_DEPENDS "src/recomp/gen/*.c")
+set(THIRDAGE_RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/recomp" CACHE PATH "Generated Third Age source root")
+file(GLOB RECOMP_GEN_SOURCES CONFIGURE_DEPENDS "${THIRDAGE_RECOMP_DIR}/gen/*.c")
 
 # Core game sources
 set(GAME_SOURCES
@@ -74,7 +75,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
 # Include paths for generated recomp headers
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/recomp
+    "${THIRDAGE_RECOMP_DIR}"
     ${XBOXRECOMP_DIR}/include
 )
 

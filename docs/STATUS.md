@@ -1,5 +1,13 @@
 # Project status
 
+## Clean Windows build
+
+[Build instructions](../BUILD.md) cover the stock project target with
+the pinned XboxRecomp compiler plus the two flag fixes. A fresh checkout
+with the supported XBE compiled and linked in an isolated output tree.
+The generated stubs and known recursion warning remain. No gameplay
+result below is attributed to that executable.
+
 ## Current checkpoint — Eregion exploration, December 23, 2026
 
 The isolated muted D3D12 build completed the tutorial, returned to free
@@ -268,7 +276,7 @@ not a cross-machine benchmark, and user listening is not bit-exact audio proof.
   Use the documented software-FPU reference and compare equivalent milestones;
   do not copy that rounding bug or slow native playback to match a slow run.
 - Generated game code and private analysis are intentionally absent from Git;
-  fresh-clone generation/build reproducibility is still incomplete.
+  the [clean Release build](../BUILD.md) was linked but has not been playtested.
 
 ## Next milestone
 
