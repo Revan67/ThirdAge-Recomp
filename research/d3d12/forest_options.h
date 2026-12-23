@@ -26,9 +26,16 @@ extern const ForestOptions forestOptions = {
     getenv("TA_DOWNSAMPLE_OFF") == nullptr,
     getenv("TA_DXT5_OFF") == nullptr,
     snapshot("TA_FOREST_DIR", optionStorage[0]),
+#ifdef THIRDAGE_STANDARD_RENDERER
+    // This snapshot runs before WinMain. No private pairing or frame dumps.
+    nullptr,
+    getenv("THIRDAGE_SOFTWARE_RENDERER") ? nullptr : "1",
+    getenv("RECOMP_NV2A_BC1_FILTER") ? snapshot("RECOMP_NV2A_BC1_FILTER", optionStorage[3]) : "1",
+#else
     snapshot("TA_PAIR", optionStorage[1]),
     snapshot("TA_D3D12", optionStorage[2]),
     snapshot("RECOMP_NV2A_BC1_FILTER", optionStorage[3]),
+#endif
     snapshot("RECOMP_PB_DRAW_TRACE", optionStorage[4]),
     snapshot("RECOMP_PB_EXEC_VERBOSE", optionStorage[5])
 };

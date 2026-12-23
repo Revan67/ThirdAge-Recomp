@@ -8,38 +8,7 @@ from native_input_replay_overlay import instrument_input
 from nv2a_drain_overlay import instrument_layout, instrument_scan, instrument_geometry
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cmake", default="cmake")
-    parser.add_argument("--trace-gp-publication", action="store_true")
-    parser.add_argument("--shadow-gp-load", action="store_true")
-    parser.add_argument("--trace-feedback-voice", action="store_true")
-    parser.add_argument("--locked-gp-snapshot", action="store_true")
-    parser.add_argument("--disable-actor-lift", type=Path)
-    parser.add_argument("--tutorial-event-registered-lift", type=Path)
-    parser.add_argument("--tutorial-register-event-lift", type=Path)
-    parser.add_argument("--trace-nv2a-drain", action="store_true")
-    parser.add_argument("--diagnostic-input", action="store_true")
-    parser.add_argument("--trace-nv2a-pixels", action="store_true")
-    parser.add_argument("--trace-nv2a-timing", action="store_true")
-    parser.add_argument("--trace-nv2a-geometry", action="store_true")
-    parser.add_argument("--trace-eregion-matrix", action="store_true")
-    parser.add_argument("--trace-eregion-transfer", action="store_true")
-    parser.add_argument("--capture-presented-frames", action="store_true")
-    parser.add_argument("--trace-encounter-values", action="store_true")
-    parser.add_argument("--trace-encounter-start", action="store_true")
-    parser.add_argument("--trace-combat-manager", action="store_true")
-    parser.add_argument("--trace-combat-wipe", action="store_true")
-    parser.add_argument("--trace-combat-wipe-event", action="store_true")
-    parser.add_argument("--eregion-enc-template-entry", action="store_true")
-    args = parser.parse_args()
-    if args.shadow_gp_load and not args.trace_gp_publication:
-        parser.error("--shadow-gp-load requires --trace-gp-publication")
-    if args.locked_gp_snapshot and not args.shadow_gp_load:
-        parser.error("--locked-gp-snapshot requires --shadow-gp-load")
-    root = Path(__file__).resolve().parents[1]
-    source = root / "src/recomp/gen/recomp_0013.c"
-    original = source.read_bytes()
+def prepare_audio(root, original, apu_source, args):
     newline = b"\r\n" if b"\r\n" in original else b"\n"
     old = newline.join((
         b"loc_0021F946: ;",
@@ -204,7 +173,6 @@ def main():
                 b"}",
                 b"static void " + body + b"(void)",
             )))
-    apu_source = root / "vendor/xboxrecomp/src/apu/apu_dsp.c"
     apu_original = None
     if args.locked_gp_snapshot:
         marker = b"        if (stable && !memcmp(snapshot, want, sizeof(want))) {"
@@ -221,7 +189,7 @@ def main():
             b"            const uint32_t ring_size = MEM32(0x225450u);",
             b"            int bundle = bundle_path && *bundle_path;",
             b'            const char *command_path = getenv("THIRDAGE_GP_COMMAND_CAPTURE");',
-            b"            int command = !bundle && command_path && *command_path;",
+            b"            int command = !bundle && ((command_path && *command_path) || getenv(\"THIRDAGE_GP_COMMAND_EXEC\"));",
             b"            int ring_valid = ring_owner >= 0x80000000u &&",
             b"                ring_physical <= 0x3FED000u && ring_size == 0x13000u;",
             b"            int same_view = (!bundle || ring_valid) && thirdage_gp_lock_snapshot(g_apu_state, gp_table, gp_limit,",
@@ -231,7 +199,7 @@ def main():
             b"            int same_bytes = same_view && !memcmp(device, snapshot, sizeof(device));",
             b'            fprintf(stderr, "[GP-LOCKED] slot=%08X view=%d bytes=%d epoch=%llu\\n",',
             b"                    ebx, same_view, same_bytes, (unsigned long long)epoch);",
-            b"            if (same_bytes && (command || (bundle && ring_owner == MEM32(0x225448u) &&",
+            b"            if (same_bytes && ((command && command_path && *command_path) || (bundle && ring_owner == MEM32(0x225448u) &&",
             b"                ring_physical == MEM32(0x22544Cu) && ring_size == MEM32(0x225450u)))) {",
             b'                FILE *capture = fopen(bundle ? bundle_path : command_path, "wbx");',
             b"                int written = 0;",
@@ -309,6 +277,120 @@ def main():
                    + (root / "research/gp_binding_snapshot.h").read_bytes().replace(
                        b'#include "../../../research/gp_command_live_frame.h"',
                        (root / "research/gp_command_live_frame.h").read_bytes()))
+    return candidate, apu_original, (apu_candidate + b"\n" + guard.replace(b"#pragma once", b"") + b"\n" + overlay if apu_original is not None else None)
+
+
+def prepare_event_clear(proposed, bridge_original):
+    start = proposed.index(b"void sub_001986C0(void)")
+    end = proposed.index(b"void sub_00198740(void)", start)
+    clear = b"    MEM32(eax + 0x1DC0) = 0;"
+    assert proposed[start:end].count(clear) == 1
+    declaration = b"#include <stdint.h>\nextern void thirdage_clear_vblank_event(uint32_t);\n"
+    proposed = (declaration + proposed[:start] +
+                proposed[start:end].replace(clear, b"    thirdage_clear_vblank_event(eax + 0x1DBCu);") +
+                proposed[end:])
+    bridge_eol = b"\r\n" if b"\r\n" in bridge_original else b"\n"
+    bridge_candidate = bridge_original.replace(b"\r\n", b"\n")
+    clear_anchor = b"static void bridge_KeSetEvent(void)"
+    if bridge_candidate.count(clear_anchor) != 1:
+        raise SystemExit("Unexpected KeSetEvent entry.")
+    bridge_candidate = bridge_candidate.replace(clear_anchor, br"""
+static SRWLOCK thirdage_vblank_event_lock = SRWLOCK_INIT;
+volatile LONG thirdage_transition_capture;
+
+void thirdage_clear_vblank_event(uint32_t object)
+{
+    if (object != 0x0023824Cu || !getenv("THIRDAGE_MIRROR_EVENT_CLEAR")) {
+        BRIDGE_MEM32(object + 4u) = 0;
+    } else {
+        AcquireSRWLockExclusive(&thirdage_vblank_event_lock);
+        BRIDGE_MEM32(object + 4u) = 0;
+        HANDLE h = ke_shadow_lookup(object);
+        BOOL reset = h ? ResetEvent(h) : FALSE;
+        ReleaseSRWLockExclusive(&thirdage_vblank_event_lock);
+        fprintf(stderr, "[EREGION-EVENT] clear handle=%p reset=%d\n", h, reset);
+    }
+    const char *input = getenv("THIRDAGE_DIAGNOSTIC_A_FILE");
+    if (input && GetFileAttributesA(input) != INVALID_FILE_ATTRIBUTES)
+        InterlockedCompareExchange(&thirdage_transition_capture, 1, 0);
+}
+
+""" + clear_anchor)
+    for before, after in (
+        (b"    if (h)\n        g_eax = (uint32_t)SetEvent(h);\n    else\n        g_eax = 0;", br"""    const int trace = guest_va == 0x0023824Cu && getenv("THIRDAGE_EVENT_TRACE");
+    LARGE_INTEGER signal_begin = {0}, signal_end = {0};
+    const int mirror = guest_va == 0x0023824Cu && getenv("THIRDAGE_MIRROR_EVENT_CLEAR");
+    if (mirror)
+        AcquireSRWLockExclusive(&thirdage_vblank_event_lock);
+    if (trace)
+        QueryPerformanceCounter(&signal_begin);
+    if (h)
+        g_eax = (uint32_t)SetEvent(h);
+    else
+        g_eax = 0;
+    if (mirror)
+        ReleaseSRWLockExclusive(&thirdage_vblank_event_lock);
+    if (trace && h) {
+        QueryPerformanceCounter(&signal_end);
+        fprintf(stderr, "[EREGION-EVENT] set begin=%lld end=%lld handle=%p result=%08X\n",
+                signal_begin.QuadPart, signal_end.QuadPart, h, g_eax);
+    }"""),
+        (b"    g_eax = (uint32_t)xbox_KeWaitForSingleObject(\n"
+         b"        h, wait_reason, wait_mode,\n"
+         b"        (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_ptr));", br"""    const int trace = object == 0x0023824Cu && getenv("THIRDAGE_EVENT_TRACE");
+    LARGE_INTEGER wait_begin = {0}, wait_end = {0};
+    if (trace)
+        QueryPerformanceCounter(&wait_begin);
+    g_eax = (uint32_t)xbox_KeWaitForSingleObject(
+        h, wait_reason, wait_mode,
+        (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_ptr));
+    if (trace) {
+        QueryPerformanceCounter(&wait_end);
+        fprintf(stderr, "[EREGION-EVENT] wait begin=%lld end=%lld handle=%p status=%08X\n",
+                wait_begin.QuadPart, wait_end.QuadPart, h, g_eax);
+    }"""),
+    ):
+        if bridge_candidate.count(before) != 1:
+            raise SystemExit("Unexpected Eregion event trace anchor.")
+        bridge_candidate = bridge_candidate.replace(before, after)
+    return proposed, bridge_candidate.replace(b"\n", bridge_eol)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cmake", default="cmake")
+    parser.add_argument("--trace-gp-publication", action="store_true")
+    parser.add_argument("--shadow-gp-load", action="store_true")
+    parser.add_argument("--trace-feedback-voice", action="store_true")
+    parser.add_argument("--locked-gp-snapshot", action="store_true")
+    parser.add_argument("--disable-actor-lift", type=Path)
+    parser.add_argument("--tutorial-event-registered-lift", type=Path)
+    parser.add_argument("--tutorial-register-event-lift", type=Path)
+    parser.add_argument("--trace-nv2a-drain", action="store_true")
+    parser.add_argument("--diagnostic-input", action="store_true")
+    parser.add_argument("--trace-nv2a-pixels", action="store_true")
+    parser.add_argument("--trace-nv2a-timing", action="store_true")
+    parser.add_argument("--trace-nv2a-geometry", action="store_true")
+    parser.add_argument("--trace-eregion-matrix", action="store_true")
+    parser.add_argument("--trace-eregion-transfer", action="store_true")
+    parser.add_argument("--capture-presented-frames", action="store_true")
+    parser.add_argument("--trace-encounter-values", action="store_true")
+    parser.add_argument("--trace-encounter-start", action="store_true")
+    parser.add_argument("--trace-combat-manager", action="store_true")
+    parser.add_argument("--trace-combat-wipe", action="store_true")
+    parser.add_argument("--trace-combat-wipe-event", action="store_true")
+    parser.add_argument("--eregion-enc-template-entry", action="store_true")
+    args = parser.parse_args()
+    if args.shadow_gp_load and not args.trace_gp_publication:
+        parser.error("--shadow-gp-load requires --trace-gp-publication")
+    if args.locked_gp_snapshot and not args.shadow_gp_load:
+        parser.error("--locked-gp-snapshot requires --shadow-gp-load")
+    root = Path(__file__).resolve().parents[1]
+    source = root / "src/recomp/gen/recomp_0013.c"
+    original = source.read_bytes()
+    newline = b"\r\n" if b"\r\n" in original else b"\n"
+    apu_source = root / "vendor/xboxrecomp/src/apu/apu_dsp.c"
+    candidate, apu_original, apu_candidate = prepare_audio(root, original, apu_source, args)
     actor_files = {}
     if args.disable_actor_lift:
         lift = args.disable_actor_lift.read_bytes()
@@ -1360,82 +1442,11 @@ static void ta_combat_wipe_trace(unsigned index, uint32_t pc, uint32_t self,
         original_guest, proposed = actor_files.get(guest, (None, None))
         if original_guest is None:
             original_guest = proposed = guest.read_bytes()
-        start = proposed.index(b"void sub_001986C0(void)")
-        end = proposed.index(b"void sub_00198740(void)", start)
-        clear = b"    MEM32(eax + 0x1DC0) = 0;"
-        assert proposed[start:end].count(clear) == 1
-        declaration = b"#include <stdint.h>\nextern void thirdage_clear_vblank_event(uint32_t);\n"
-        proposed = (declaration + proposed[:start] +
-                    proposed[start:end].replace(clear, b"    thirdage_clear_vblank_event(eax + 0x1DBCu);") +
-                    proposed[end:])
-        actor_files[guest] = (original_guest, proposed)
         bridge = root / "vendor/xboxrecomp/src/kernel/kernel_bridge.c"
         bridge_original = bridge.read_bytes()
-        bridge_eol = b"\r\n" if b"\r\n" in bridge_original else b"\n"
-        bridge_candidate = bridge_original.replace(b"\r\n", b"\n")
-        clear_anchor = b"static void bridge_KeSetEvent(void)"
-        if bridge_candidate.count(clear_anchor) != 1:
-            raise SystemExit("Unexpected KeSetEvent entry.")
-        bridge_candidate = bridge_candidate.replace(clear_anchor, br"""
-static SRWLOCK thirdage_vblank_event_lock = SRWLOCK_INIT;
-volatile LONG thirdage_transition_capture;
-
-void thirdage_clear_vblank_event(uint32_t object)
-{
-    if (object != 0x0023824Cu || !getenv("THIRDAGE_MIRROR_EVENT_CLEAR")) {
-        BRIDGE_MEM32(object + 4u) = 0;
-    } else {
-        AcquireSRWLockExclusive(&thirdage_vblank_event_lock);
-        BRIDGE_MEM32(object + 4u) = 0;
-        HANDLE h = ke_shadow_lookup(object);
-        BOOL reset = h ? ResetEvent(h) : FALSE;
-        ReleaseSRWLockExclusive(&thirdage_vblank_event_lock);
-        fprintf(stderr, "[EREGION-EVENT] clear handle=%p reset=%d\n", h, reset);
-    }
-    const char *input = getenv("THIRDAGE_DIAGNOSTIC_A_FILE");
-    if (input && GetFileAttributesA(input) != INVALID_FILE_ATTRIBUTES)
-        InterlockedCompareExchange(&thirdage_transition_capture, 1, 0);
-}
-
-""" + clear_anchor)
-        for before, after in (
-            (b"    if (h)\n        g_eax = (uint32_t)SetEvent(h);\n    else\n        g_eax = 0;", br"""    const int trace = guest_va == 0x0023824Cu && getenv("THIRDAGE_EVENT_TRACE");
-    LARGE_INTEGER signal_begin = {0}, signal_end = {0};
-    const int mirror = guest_va == 0x0023824Cu && getenv("THIRDAGE_MIRROR_EVENT_CLEAR");
-    if (mirror)
-        AcquireSRWLockExclusive(&thirdage_vblank_event_lock);
-    if (trace)
-        QueryPerformanceCounter(&signal_begin);
-    if (h)
-        g_eax = (uint32_t)SetEvent(h);
-    else
-        g_eax = 0;
-    if (mirror)
-        ReleaseSRWLockExclusive(&thirdage_vblank_event_lock);
-    if (trace && h) {
-        QueryPerformanceCounter(&signal_end);
-        fprintf(stderr, "[EREGION-EVENT] set begin=%lld end=%lld handle=%p result=%08X\n",
-                signal_begin.QuadPart, signal_end.QuadPart, h, g_eax);
-    }"""),
-            (b"    g_eax = (uint32_t)xbox_KeWaitForSingleObject(\n"
-             b"        h, wait_reason, wait_mode,\n"
-             b"        (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_ptr));", br"""    const int trace = object == 0x0023824Cu && getenv("THIRDAGE_EVENT_TRACE");
-    LARGE_INTEGER wait_begin = {0}, wait_end = {0};
-    if (trace)
-        QueryPerformanceCounter(&wait_begin);
-    g_eax = (uint32_t)xbox_KeWaitForSingleObject(
-        h, wait_reason, wait_mode,
-        (BOOLEAN)alertable, XBOX_TO_NATIVE(timeout_ptr));
-    if (trace) {
-        QueryPerformanceCounter(&wait_end);
-        fprintf(stderr, "[EREGION-EVENT] wait begin=%lld end=%lld handle=%p status=%08X\n",
-                wait_begin.QuadPart, wait_end.QuadPart, h, g_eax);
-    }"""),
-        ):
-            if bridge_candidate.count(before) != 1:
-                raise SystemExit("Unexpected Eregion event trace anchor.")
-            bridge_candidate = bridge_candidate.replace(before, after)
-        actor_files[bridge] = (bridge_original, bridge_candidate.replace(b"\n", bridge_eol))
+        proposed, bridge_candidate = prepare_event_clear(proposed, bridge_original)
+        actor_files[guest] = (original_guest, proposed)
+        actor_files[bridge] = (bridge_original, bridge_candidate)
     if args.trace_nv2a_drain:
         kernel = root / "vendor/xboxrecomp/src/kernel"
         layout = kernel / "xbox_memory_layout.c"
@@ -1510,7 +1521,7 @@ void thirdage_clear_vblank_event(uint32_t object)
         for path, (_, replacement) in actor_files.items():
             path.write_bytes(replacement)
         if apu_original is not None:
-            apu_source.write_bytes(apu_candidate + b"\n" + guard.replace(b"#pragma once", b"") + b"\n" + overlay)
+            apu_source.write_bytes(apu_candidate)
         source.write_bytes(candidate)
         subprocess.run([
             args.cmake, "--build", str(root / "build-gameplay"), "--config", "Release",

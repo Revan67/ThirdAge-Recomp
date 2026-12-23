@@ -16,6 +16,38 @@
   "note": "Indirect-call target observed after DirectSound initialization; initializes global state."
  },
  {
+  "start": "0x001B2530",
+  "note": "Original XBE script callback Tutorial.EventRegistered. Verified registration and gameplay recovery in docs/NEW_GAME_TRANSITION.md."
+ },
+ {
+  "start": "0x001B2870",
+  "note": "Original XBE script callback Tutorial.RegisterEvent. Verified registration and gameplay recovery in docs/NEW_GAME_TRANSITION.md."
+ },
+ {
+  "start": "0x001B2E20",
+  "note": "Original XBE script callback SSActor.DisableActor. Verified registration and gameplay recovery in docs/NEW_GAME_TRANSITION.md."
+ },
+ {
+  "start": "0x001B3620",
+  "note": "Original XBE script callback DisplayStatementPopup. Verified registration and gameplay recovery in docs/NEW_GAME_TRANSITION.md."
+ },
+ {
+  "start": "0x001B38A0",
+  "note": "Original XBE script callback SetChoice. Verified registration and gameplay recovery in docs/NEW_GAME_TRANSITION.md."
+ },
+ {
+  "start": "0x001B4540",
+  "note": "SubscribeToEvent registered at 0x00209264. Original body and three live tutorial requests verified in docs/NEW_GAME_TRANSITION.md."
+ },
+ {
+  "start": "0x001B7840",
+  "note": "SwitchToCombatCam registered at 0x00208F72. Original body and live 300/2164/42 delivery verified in docs/NEW_GAME_TRANSITION.md."
+ },
+ {
+  "start": "0x001B7E70",
+  "note": "GetActiveEncTemplateID registered by the original XBE at 0x00208F30. Verified before first battle in docs/NEW_GAME_TRANSITION.md."
+ },
+ {
   "start": "0x00239D20",
   "note": "Runtime-reached XPP callback; begins with a standard function prologue."
  },

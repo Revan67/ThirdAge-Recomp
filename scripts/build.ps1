@@ -109,7 +109,10 @@ if ($SkipAnalysis) {
         Set-Content -LiteralPath $Stamp -Value $identity -Encoding ASCII
     }
 }
-$configure = @('-S',$RepoRoot,'-B',$BuildDir,'-A','x64',"-DXBOXRECOMP_DIR:PATH=$ToolsDir","-DTHIRDAGE_RECOMP_DIR:PATH=$Recomp")
+Invoke-Step 'Prepare guarded GP service' $Python @('-B', "$RepoRoot\research\prepare_clean_audio.py")
+Invoke-Step 'Prepare D3D12 gameplay renderer' $Python @('-B', "$RepoRoot\research\d3d12\build_live.py", '--standard')
+$configure = @("-DTHIRDAGE_GAMEPLAY_DIR:PATH=$Work","-DTHIRDAGE_GP_CHUNK:FILEPATH=$Work\gp\recomp_0013.c",
+               "-DTHIRDAGE_APU_RESEARCH_SOURCE:FILEPATH=$ToolsDir\src\apu\thirdage_gp_service.c",'-S',$RepoRoot,'-B',$BuildDir,'-A','x64',"-DXBOXRECOMP_DIR:PATH=$ToolsDir","-DTHIRDAGE_RECOMP_DIR:PATH=$Recomp")
 if ($Generator) { $configure += @('-G',$Generator) }
 Invoke-Step 'Configure' $CmakeExe $configure
 Invoke-Step "Build $Configuration" $CmakeExe @('--build',$BuildDir,'--config',$Configuration,'--target','third_age_recomp','--parallel',"$Jobs")

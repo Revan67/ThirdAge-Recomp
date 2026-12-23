@@ -4239,3 +4239,29 @@ input. Left-stick-only turns repeatedly hit banks and camera clipping
 User reported clunky movement and a slowdown in the overhead fog shot
 of mounted Berethor. Retest with continuous two-stick control before
 attributing either navigation or camera problems to guest logic.
+
+### Standard build transition checks
+
+The first muted standard D3D12 run accepted native XInput, loaded the
+forest after the movie skip and stopped at unresolved GetActiveEncTemplateID
+(001B7E70). The next two targets were 00113500 and 000001B0. Neither
+was promoted based on this sequence. The pinned compiler then generated
+001B7E70 through 001B7EF0 as a separate body. The shared-entry stage
+restored 11 alternate entries in eight intact owners. All eight generated
+owner bodies matched the previous isolated shared-entry build.
+
+An input-only replay link with those changes passed the earlier boundary
+and failed first at SubscribeToEvent (001B4540), followed by 00175600
+and an access violation. The comparison dispatch table predated the
+separate battle callback recovery. Standard generation now includes
+001B4540 and SwitchToCombatCam (001B7840) from the original registrations
+documented above. No later fault target was assumed to be an entry.
+
+The subsequent standard Release run with physical XInput passed both
+failure points. Both regenerated callback bodies matched the earlier lifts
+through their live instructions before padding, ignoring trace calls and
+unused flag locals. The generated spans extend beyond that padding.
+The Attack menu named Berethor at 177 HP. Two A presses were followed by
+Wraith Thrust and the Idrial movie open. Idrial was visible confronting
+the Ringwraith. No unresolved indirect call was logged. This was muted,
+with Gandalf's movie skipped. The run stopped after the arrival check.

@@ -306,23 +306,50 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     (void)lpCmdLine;
     (void)nCmdShow;
 
-    /* Resolve project-local assets from the executable location instead of
-     * inheriting an arbitrary launcher working directory.  This binary lives
-     * in build/Release, so its repository root is two directories above the
-     * executable's containing directory. */
+    /* Both build/Release and build/repro/cmake/Release are supported.
+     * Leave the launch directory intact for an external binary. */
     {
-        char module_path[MAX_PATH];
-        char *slash;
-        if (GetModuleFileNameA(NULL, module_path, MAX_PATH)) {
-            slash = strrchr(module_path, '\\');
-            if (slash) *slash = '\0';
-            slash = strrchr(module_path, '\\');
-            if (slash) *slash = '\0';
-            slash = strrchr(module_path, '\\');
-            if (slash) *slash = '\0';
-            SetCurrentDirectoryA(module_path);
+        wchar_t path[32768];
+        const wchar_t suffix[] = L"\\dump\\game_files\\default.xbe";
+        DWORD count = GetModuleFileNameW(NULL, path, _countof(path));
+        if (count && count < _countof(path)) {
+            for (int level = 0; level <= 4; ++level) {
+                wchar_t *slash = wcsrchr(path, L'\\');
+                if (!slash || slash <= path + 2) break;
+                if ((size_t)(slash - path) + _countof(suffix) <= _countof(path)) {
+                    memcpy(slash, suffix, sizeof(suffix));
+                    DWORD attr = GetFileAttributesW(path);
+                    *slash = 0;
+                    if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                        if (!SetCurrentDirectoryW(path)) return 1;
+                        break;
+                    }
+                } else *slash = 0;
+            }
         }
     }
+#ifdef THIRDAGE_CLEAN_GP
+    if (!getenv("THIRDAGE_MIRROR_EVENT_CLEAR"))
+        _putenv_s("THIRDAGE_MIRROR_EVENT_CLEAR", "1");
+    static const char *const render_options[] = {
+        "RECOMP_NV2A_PROJECTIVE", "RECOMP_NV2A_PROGRAM_PROJECTIVE",
+        "RECOMP_NV2A_SIGNED_UV", "RECOMP_NV2A_PROJECTIVE_ALPHA",
+        "RECOMP_NV2A_PROJECTIVE_DIFFUSE", "RECOMP_NV2A_RENDER_CACHE"
+    };
+    for (size_t i = 0; i < _countof(render_options); ++i)
+        if (!getenv(render_options[i])) _putenv_s(render_options[i], "1");
+    /* Only the isolated clean target has the matching guest and APU hooks. */
+    {
+        const char *service = getenv("THIRDAGE_GP_SERVICE");
+        if (!service || !strcmp(service, "1")) {
+            _putenv_s("THIRDAGE_GP_SHADOW_LOAD", "1");
+            _putenv_s("THIRDAGE_GP_COMMAND_EXEC", "1");
+            _putenv_s("THIRDAGE_GP_COMMAND_PUBLISH", "1");
+            _putenv_s("THIRDAGE_GP_LIVE_UPDATE", "1");
+            _putenv_s("THIRDAGE_GP_LIVE_UPDATES", "3");
+        }
+    }
+#endif
 
     /* This title talks to its statically linked Xbox D3D library and submits
      * NV2A push buffers directly.  It also waits on its installed PCRTC

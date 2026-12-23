@@ -1,5 +1,6 @@
 # The Lord of the Rings: The Third Age — Recomp
 
+[![Standard build](https://img.shields.io/badge/standard%20build-Idrial%20arrival%20%28muted%29-107C10)](BUILD.md#standard-d3d12-combat-retest)
 [![Local milestone](https://img.shields.io/badge/local%20diagnostic-Eregion%20chest%20%28muted%29-blue)](docs/STATUS.md)
 [![Direct3D 12](https://img.shields.io/badge/D3D12-active%20development-blue)](research/d3d12/README.md)
 [![Platform](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows)](https://github.com/Revan67/ThirdAge-Recomp)
@@ -33,19 +34,22 @@ for preserved-build safeguards and temporary old-path compatibility.
 
 ## Current status
 
-**The preserved playback build reaches the main menu with audible movies and
-menu music.** The separate muted gameplay build reached these milestones:
+**The standard Windows build reached Idrial’s arrival in a muted controller test.**
+The test used native XInput, skipped Gandalf’s movie and reached the first
+battle with Berethor at 177 HP. Attack and target confirmation led to Wraith
+Thrust and Idrial’s entrance. See the [test details](BUILD.md#standard-d3d12-combat-retest).
 
-- **New Game and tutorial battle.** Berethor attacked, reached the scripted
-  defeat and saw Idrial arrive. Control returned after the tutorial prompts.
-- **Eregion exploration.** Berethor followed the uphill path and opened a
-  roadside chest. The game displayed the 3rd Age Gondorian Scouting Shield
-  reward. Equipment changes and persistence still need verification.
+Two earlier builds have separate results.
+
+- The preserved playback executable reached the menu with audible movies and menu music.
+- The muted gameplay diagnostic returned control after the tutorial prompts
+  and displayed the 3rd Age Gondorian Scouting Shield reward at the roadside
+  chest. Equipment changes and persistence remain unverified.
 
 **Next milestone:** use a physical controller to follow the path beyond the
 chest, finish the next encounter and verify the first save after a cold start.
 [Gameplay coverage](docs/GAMEPLAY_COVERAGE.md) separates verified actions
-from open tests. These results depend on private inputs and diagnostic overlays.
+from open tests. The exploration results used additional local diagnostic changes.
 The audio badge records local regression checks.
 
 ### Startup and playback
@@ -63,8 +67,9 @@ The audio badge records local regression checks.
 
 ## Direct3D 12 development
 
-We are actively building a **D3D12 renderer for Windows**. The separate gameplay
-build runs supported forest, battle and attack effects on the GPU. Other draws
+We are actively building a **D3D12 renderer for Windows**. The standard build
+uses D3D12 for supported forest and battle draws. The separate gameplay
+diagnostic also tests additional effects and shader optimizations. Other draws
 still use the software renderer, which also serves as our accuracy reference.
 The preserved playback build remains separate.
 
@@ -101,8 +106,8 @@ Camera clipping, combat audio balance and sustained frame pacing remain open.
 
 ## Requirements
 
-- 64-bit Windows
-- Visual Studio 2022 with the Desktop development with C++ workload
+- 64-bit Windows with a D3D12-capable GPU for the default renderer
+- Visual Studio 2022 with Desktop development with C++ and a Windows SDK
 - CMake 3.21 or newer for the Visual Studio 2022 generator
 - 64-bit Python 3 and Capstone (tested with Python 3.14.5 and Capstone 5.0.7)
 - Git with submodule support
@@ -139,11 +144,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Gen
 The [script](scripts/build.ps1) applies the [compiler fixes](research/xboxrecomp-flag-joins.patch)
 to a private copy of the pinned tools. The Release target is
 `build/repro/cmake/Release/third_age_recomp.exe`. The build does not
-launch the game or replace the playback executable. This clean build
-has passed compilation and linking. The gameplay results above used
-a separate diagnostic with additional local changes.
+launch the game or replace the playback executable. The script builds the guarded DSP
+command service, gameplay callbacks, scoped event reset and hybrid D3D12
+renderer. See [validation scope](BUILD.md#validation-scope) for the
+distinction between this build and the separate exploration diagnostic.
 
-Run from the repository root so the relative game-data paths resolve correctly.
+Keep the full extracted game in `dump/game_files`. The executable can
+locate it from the nested Release directory.
 This is a development build, not an installable release. Diagnostic runs should
 be bounded and stopped afterward; closing a window must not trigger a relaunch
 loop.
@@ -176,6 +183,23 @@ The current research uses a disc matching these Redump values:
 | `default.xbe` SHA-256 | `a45ca85284a12b86877ebe37e9e86741f166207bfc5a4355df990fa341a2485d` |
 
 These hashes identify the supported input; they are not links to game data.
+
+## Contributing
+
+Bug reports, documentation fixes and focused pull requests are welcome.
+Check [open issues](https://github.com/Revan67/ThirdAge-Recomp/issues) and
+the [playability roadmap](docs/PLAYABILITY_ROADMAP.md) before starting.
+
+1. Fork the repository and follow the [Windows build guide](BUILD.md) with
+   the pinned submodule. Work on a branch and keep unrelated changes separate.
+2. Describe the problem and how to reproduce it. For gameplay bugs include
+   the commit, Windows version, GPU, renderer, controller and last visible
+   milestone. Say whether audio was muted and which movies you skipped.
+3. Run the [relevant checks](#local-regression-checks). In your pull request,
+   explain what changed, what you tested and what remains unverified.
+4. Review `git diff --cached` and the [privacy rules](#privacy-and-repository-policy).
+   Share a short, redacted description of findings. Keep SDK files, game
+   content, generated code, saves and private captures out of issues and PRs.
 
 ## Privacy and repository policy
 

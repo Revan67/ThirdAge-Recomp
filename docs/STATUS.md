@@ -2,11 +2,14 @@
 
 ## Clean Windows build
 
-[Build instructions](../BUILD.md) cover the stock project target with
-the pinned XboxRecomp compiler plus the two flag fixes. A fresh checkout
-with the supported XBE compiled and linked in an isolated output tree.
-The generated stubs and known recursion warning remain. No gameplay
-result below is attributed to that executable.
+The [standard Windows build](../BUILD.md) reached Idrial's arrival
+in a muted Release test with native XInput. It includes the pinned compiler
+fixes, guarded GP updates, scoped event reset, eight script callback seeds,
+eleven alternate entries and hybrid D3D12 rendering. The tester selected
+New Game, skipped Gandalf's movie and confirmed Attack. Berethor's HUD,
+Wraith Thrust and Idrial facing a Ringwraith were visible. The remaining
+117 stub definitions and existing recursion warning still need review.
+Later exploration results below belong to the separate diagnostic.
 
 ## Current checkpoint — Eregion exploration, December 23, 2026
 

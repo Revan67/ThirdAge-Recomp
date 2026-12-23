@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import re
+import sys
 
 here = Path(__file__).resolve().parent
 root = here.parents[1]
@@ -9,7 +10,18 @@ base = root / "dump/analysis/shared-entry-party-trace"
 build = base / "build"
 src = base / "source/vendor/xboxrecomp/src"
 out = root / "dump/analysis/d3d12-replay"
+standard = sys.argv[1:] == ["--standard"]
+if standard:
+    src = root / "build/repro/xbox/src"
+    out = root / "build/repro/gpu"
+    sys.argv.extend(["--chain3", "--tutorial", "--battle-speed"])
 out.mkdir(exist_ok=True)
+def emit(name, data):
+    path = out / name
+    if not standard or not path.exists() or path.read_text() != data:
+        path.write_text(data)
+
+
 kernel = (src / "kernel/nv2a_pb_exec.c").read_text()
 # Transform only the diagnostic copy. All these reads follow forest.h.
 for option, expected in (("RECOMP_NV2A_BC1_FILTER",1), ("RECOMP_PB_EXEC_VERBOSE",3),
@@ -120,7 +132,6 @@ for key in ("clear_surface(param);","s_gpu.color_offset = param;", "s_gpu.pitch 
     if kernel.count(key)!=1:
         raise RuntimeError(key)
     kernel=kernel.replace(key,key+" forest_flush();" if key.startswith("case") else "forest_flush(); "+key)
-import sys
 residency=next((i for i in (1,2,3) if f"--chain{i}" in sys.argv),0)
 control="--barriers" in sys.argv
 if residency or control:
@@ -209,7 +220,7 @@ void indexed_report(unsigned frame) {
     forest_stream_guard((uintptr_t)xbox_GetMemoryOffset()+XBOX_CONTIG_BASE+physical);
     *word = *(const volatile""")
         scan=once(scan,"    forest_scan(0); return consumed;", "    extern void forest_end_scan(void); forest_end_scan(); forest_scan(0); return consumed;")
-    (out/"indexed_scan.c").write_text('#include <stdlib.h>\n'+scan)
+    emit("indexed_scan.c", '#include <stdlib.h>\n'+scan)
     if steady:
         from stage_profile import once
         kernel=once(kernel,'if (s_gpu.tris_drawn && (s_gpu.tris_drawn % 500) == 0)',
@@ -221,9 +232,10 @@ void indexed_report(unsigned frame) {
         # The launcher only needs screenshots up to New Game. Stop writing
         # transition BMPs without changing the window blit or guest events.
         video=(src/"video/fb_present.c").read_text()
-        start=video.index('        static unsigned burst_frames;')
-        end=video.index('        /* Four-second cadence',start)
-        video=video[:start]+'''        if (InterlockedCompareExchange(&thirdage_transition_capture,1,1)) series=NULL;
+        if not standard:
+            start=video.index('        static unsigned burst_frames;')
+            end=video.index('        /* Four-second cadence',start)
+            video=video[:start]+'''        if (InterlockedCompareExchange(&thirdage_transition_capture,1,1)) series=NULL;
 '''+video[end:]
         if clock_run:
             header=once(header,"static void forest_fail(", '#include "battle_profile.h"\nstatic void forest_fail(')
@@ -271,6 +283,7 @@ void indexed_report(unsigned frame) {
         }
     }
     const float *xy[]={a,b,c};''')
+        if tutorial and not standard:
             video=once(video,'        if (InterlockedCompareExchange(&thirdage_transition_capture,1,1)) series=NULL;','')
             video=once(video,'captures < 150','captures < 1100')
             video=once(video,'GetTickCount64() + 4000','GetTickCount64() + 2000')
@@ -298,7 +311,8 @@ void indexed_report(unsigned frame) {
             }''')
             header=once(header,'++forest.flips;',r'''++forest.flips;
     if(!(forest.flips%60)) fprintf(stderr,"[tutorial] flip=%u sample=%u draws=%u\n",forest.flips,forest.sample,forest.draws);''')
-        (out/"steady_video.c").write_text(video)
+        if not standard:
+            (out/"steady_video.c").write_text(video)
         kernel=once(kernel,'void nv2a_pb_exec_report(void)\n{','void nv2a_pb_exec_report(void)\n{\n    if (forest.sample && forest.sample<180) return;')
         import steady_vp
         if "--survey" in sys.argv:
@@ -328,10 +342,12 @@ void indexed_report(unsigned frame) {
     if tutorial:
         header=header.replace('forest_pacing(forest.sample,forest.flips);','')
         header=header.replace('forest.paired ? forest.sample<=48 : forest.sample==180','0')
-    if clock_run and ("--battle" in sys.argv or "--battle-speed" in sys.argv):
+    if (standard or clock_run) and ("--battle" in sys.argv or "--battle-speed" in sys.argv):
         if "--battle-speed" in sys.argv:
             kernel="#define TA_BATTLE_SPEED 1\n"+kernel
-            if "--blend-trace" in sys.argv:
+            if standard:
+                pass  # No timing overlay in the standard renderer.
+            elif "--blend-trace" in sys.argv:
                 kernel=once(kernel,'        unsigned key=bt->format_word', """        if(bin==0xeb && forest.flips%64==0) {
             static unsigned lastPalette;
             if(lastPalette!=forest.flips){
@@ -469,7 +485,13 @@ static void geometry_flush_body(void) {""")
                             ("color_offset","s_gpu.color_offset")):
             key="forest_flush(); s_gpu."+field+" = param"
             kernel=once(kernel,key,"if("+value+"!=param) "+key)
-    (out/"indexed_forest.h").write_text('extern void indexed_report(unsigned);\n'+header.replace("++forest.sample;","++forest.sample; indexed_report(forest.sample);" if not steady else "++forest.sample;"))
+    if standard:
+        header=once(header, "++forest.flips;", r"""++forest.flips;
+    if (forest.enabled && forest.groups && !(forest.sample % 120))
+        fprintf(stderr,"[D3D12] flip=%u draws=%u groups=%u\n",forest.flips,forest.draws,forest.groups);""")
+        header=once(header,"if (!FOREST_OPTION(TA_FOREST_DIR)) return;",
+                    "if (!FOREST_OPTION(TA_D3D12)) return;")
+    emit("indexed_forest.h", 'extern void indexed_report(unsigned);\n'+header.replace("++forest.sample;","++forest.sample; indexed_report(forest.sample);" if not steady else "++forest.sample;"))
     kernel=kernel.replace('"forest.h"','"indexed_forest.h"')
 if "--ay8" in sys.argv:
     if "--compact-fixed" not in sys.argv or "--release-trace" in sys.argv:
@@ -708,7 +730,14 @@ if "--bc2-point" in sys.argv:
                 }
             }
             uint32_t fragment_argb = argb;''')
-(out/"forest.c").write_text(kernel)
+emit("forest.c", kernel)
+if standard:
+    source = (src / "nv2a/nv2a_pgraph_d3d11_projective.c").read_text()
+    start = source.index("static const char projective_shader[]")
+    end = source.index("static HRESULT read_surface", start)
+    emit("projective_shader.inc", source[start:end])
+    # CMake owns the link. Never read the diagnostic build or its object list.
+    sys.exit(0)
 log = build/"third_age_recomp.dir/Release/third_age_recomp.tlog/link.command.1.tlog"
 args = log.read_text(encoding="utf-16").splitlines()[1:]
 for flag, ext in [("OUT","exe"),("PDB","pdb"),("IMPLIB","lib")]:
