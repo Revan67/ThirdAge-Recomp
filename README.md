@@ -9,7 +9,7 @@
 [![Local audio checks](https://img.shields.io/badge/local%20audio%20checks-5455%20passing-brightgreen)](docs/STATUS.md#verification)
 [![Issues](https://img.shields.io/github/issues/Revan67/ThirdAge-Recomp)](https://github.com/Revan67/ThirdAge-Recomp/issues)
 [![Last commit](https://img.shields.io/github/last-commit/Revan67/ThirdAge-Recomp)](https://github.com/Revan67/ThirdAge-Recomp/commits/main)
-[![Stars](https://img.shields.io/github/stars/Revan67/ThirdAge-Recomp?style=flat)](https://github.com/Revan67/ThirdAge-Recomp/stargazers)
+[![Stars](https://img.shields.io/github/stars/Revan67/ThirdAge-Recomp?style=flat)](https://github.com/Revan67/ThirdAge-Recomp)
 
 An early-stage static recompilation of the North American original-Xbox release
 of *The Lord of the Rings: The Third Age* (`EA-095`, title ID `4541005F`,
