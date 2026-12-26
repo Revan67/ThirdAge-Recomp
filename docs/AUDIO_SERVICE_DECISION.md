@@ -1,6 +1,10 @@
 # Audio-service decision packet — 2026-11-03
 
-Status: recommendation for review; no runtime implementation/gate change.
+For current behavior see the [guarded command service](../BUILD.md#what-the-script-uses)
+and [DSP scope](DSP_EXECUTION_PLAN.md#gameplay-build-scope-december-26-2026).
+The decision packet below records the earlier proposal.
+
+## Historical recommendation
 
 Subsequent user authorization: proceed with tracing, boundary choice and an
 isolated candidate. [Candidate progress](NATIVE_AUDIO_CANDIDATE.md) records the

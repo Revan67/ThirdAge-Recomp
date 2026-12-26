@@ -2,6 +2,11 @@
 
 ## Current input coverage
 
+The [unified build](../BUILD.md#launch-the-release-build) uses native
+XInput when `RECOMP_USB` is absent. The latest Combined benchmark used
+replayed input. An earlier standard build reached Idrial with a physical
+XInput controller. Test both sticks and release behavior on Combined.
+
 Physical USB input previously exercised New Game, Attack, movement and
 turning. The latest muted exploration run used replayed stick holds. It
 showed camera clipping and difficult steering near banks and foliage.

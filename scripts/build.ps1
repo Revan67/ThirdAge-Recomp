@@ -1,7 +1,10 @@
 # Adapted from ThyHolyJebus77's ThirdAge-Recomp PR #2.
-# See BUILD.md. All outputs, including the patched tools, stay in build/repro.
+# See BUILD.md. Each profile owns its tools, generated sources and executable.
 param(
     [switch]$SkipAnalysis,
+    [switch]$CombatCandidate,
+    [ValidateSet('Reference', 'Geometry', 'Verify', 'Combined')]
+    [string]$Collector = 'Combined',
     [switch]$Debug,
     [switch]$DryRun,
     [string]$Generator,
@@ -12,6 +15,14 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Vendor = Join-Path $RepoRoot 'vendor\xboxrecomp'
 $Patch = Join-Path $RepoRoot 'research\xboxrecomp-flag-joins.patch'
 $Work = Join-Path $RepoRoot 'build\repro'
+if ($PSBoundParameters.ContainsKey('Collector') -and !$CombatCandidate) {
+    throw '-Collector requires -CombatCandidate.'
+}
+$ProfileArgs = @()
+if ($CombatCandidate) {
+    $Work = Join-Path $RepoRoot 'build\combat-candidate'
+    $ProfileArgs = @('--combat-candidate')
+}
 $ToolsDir = Join-Path $Work 'xbox'
 $BuildDir = Join-Path $Work 'cmake'
 $Recomp = Join-Path $Work 'recomp'
@@ -85,14 +96,14 @@ if ((Get-FileHash -LiteralPath $XbePath).Hash -ne 'a45ca85284a12b86877ebe37e9e86
     throw 'Unsupported default.xbe. Check the North American version 8 identity in README.md.'
 }
 $identity = @($Pin, (Get-FileHash $Patch).Hash, (Get-FileHash $SeedFunctions).Hash, (Get-FileHash $ManualC).Hash) -join ':'
+if (!(Test-Path -LiteralPath $Python -PathType Leaf)) { throw 'Create the local .venv and install Capstone (BUILD.md).' }
 if ($SkipAnalysis) {
     if (!(Test-Path $Stamp) -or (Get-Content $Stamp -Raw).Trim() -ne $identity -or
         !(Test-Path "$GenDir\recomp_dispatch.c") -or !(Test-Path "$GenDir\recomp_types.h")) {
         throw 'Missing or stale generated sources. See BUILD.md for a clean rebuild.'
     }
 } else {
-    if (Test-Path $Work) { throw 'build/repro already exists. Use -SkipAnalysis or move that directory aside first.' }
-    if (!(Test-Path $Python)) { throw 'Create the local .venv and install Capstone (BUILD.md).' }
+    if (Test-Path $Work) { throw "$Work already exists. Use -SkipAnalysis or move that directory aside first." }
     Invoke-Step 'Check Capstone' $Python @('-B', '-c', 'import capstone')
     # Clone only committed tools. Applying the patch never dirties the submodule.
     Invoke-Step 'Copy pinned tools' $Git @('clone','--no-hardlinks','--no-checkout','--quiet',$Vendor,$ToolsDir)
@@ -109,10 +120,15 @@ if ($SkipAnalysis) {
         Set-Content -LiteralPath $Stamp -Value $identity -Encoding ASCII
     }
 }
-Invoke-Step 'Prepare guarded GP service' $Python @('-B', "$RepoRoot\research\prepare_clean_audio.py")
-Invoke-Step 'Prepare D3D12 gameplay renderer' $Python @('-B', "$RepoRoot\research\d3d12\build_live.py", '--standard')
+Invoke-Step 'Prepare guarded GP service' $Python (@('-B', "$RepoRoot\research\prepare_clean_audio.py") + $ProfileArgs)
+Invoke-Step 'Prepare D3D12 gameplay renderer' $Python (@('-B', "$RepoRoot\research\d3d12\build_live.py", '--standard') + $ProfileArgs)
 $configure = @("-DTHIRDAGE_GAMEPLAY_DIR:PATH=$Work","-DTHIRDAGE_GP_CHUNK:FILEPATH=$Work\gp\recomp_0013.c",
                "-DTHIRDAGE_APU_RESEARCH_SOURCE:FILEPATH=$ToolsDir\src\apu\thirdage_gp_service.c",'-S',$RepoRoot,'-B',$BuildDir,'-A','x64',"-DXBOXRECOMP_DIR:PATH=$ToolsDir","-DTHIRDAGE_RECOMP_DIR:PATH=$Recomp")
+# Retire the old independent combat cache switches on incremental builds.
+$profileName = if ($CombatCandidate) { $Collector } else { 'Standard' }
+$configure += @('-UTHIRDAGE_COMBAT_*', '-UTHIRDAGE_DRAW_VERTEX_CACHE',
+                '-UTHIRDAGE_GPU_P8', '-UTHIRDAGE_GPU_EFFECTS',
+                "-DTHIRDAGE_RENDER_PROFILE:STRING=$profileName")
 if ($Generator) { $configure += @('-G',$Generator) }
 Invoke-Step 'Configure' $CmakeExe $configure
 Invoke-Step "Build $Configuration" $CmakeExe @('--build',$BuildDir,'--config',$Configuration,'--target','third_age_recomp','--parallel',"$Jobs")

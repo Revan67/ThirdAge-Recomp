@@ -1,17 +1,25 @@
 # Building ThirdAge-Recomp on Windows
 
 Adapted from [ThyHolyJebus77's PR #2](https://github.com/Revan67/ThirdAge-Recomp/pull/2).
-The [build script](scripts/build.ps1) produces the native project target
-from the North American version 8 XBE. It does not launch the game or
-reconstruct the private D3D12 gameplay diagnostic.
+Use the [build script](scripts/build.ps1) from the repository root.
+It generates native code from the North American version 8 XBE, prepares
+the runtime and builds an executable. It never starts the game.
+
+| Purpose | Script option | Private build directory |
+| --- | --- | --- |
+| Unified gameplay and D3D12 checkpoint | `-CombatCandidate` (defaults to `-Collector Combined`) | `build/combat-candidate` |
+| Earlier standard renderer for comparison | Omit `-CombatCandidate` and `-Collector` | `build/repro` |
+
+Both builds use the same pinned tools and guarded gameplay fixes. Neither
+overwrites the playback reference in `build/Release`. No old diagnostic
+build, saved object list, game capture, or Xbox SDK is needed.
 
 ## First build
 
 Use 64-bit Windows, Git, Visual Studio 2022 with Desktop development with
 C++ and a Windows SDK, CMake 3.21 or newer with the VS 2022 generator,
-and 64-bit Python. The validation environment used Python 3.14.5,
-Capstone 5.0.7 and CMake 3.31.12. A separately installed Xbox SDK is
-unnecessary.
+and 64-bit Python 3.14. The clean build used Python 3.14.5, CMake 3.31.12
+and the Capstone **package** version 5.0.9. Its module reports 5.0.7.
 
 From a checkout of this revision with submodules initialized, run these
 commands in PowerShell. If the checkout already has a virtual environment,
@@ -20,48 +28,98 @@ use a fresh clone for these steps.
 ```powershell
 git submodule update --init --recursive
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install capstone==5.0.7
+.\.venv\Scripts\python.exe -m pip install capstone==5.0.9
 ```
 
 Place your own `default.xbe` at `dump/game_files/default.xbe`. The script
 checks the [SHA-256](README.md#verified-reference-input). Compilation needs
 only this file. Playback also requires the original extracted filesystem.
 
+Run the preview, then the full build. The preview checks the inputs and
+prints commands. Only the second command generates and compiles the game.
+
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -DryRun -Generator "Visual Studio 17 2022"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Generator "Visual Studio 17 2022"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -CombatCandidate -DryRun -Generator "Visual Studio 17 2022"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -CombatCandidate -Generator "Visual Studio 17 2022"
 ```
 
-The first command checks paths and input identity and previews commands.
-The second analyzes, generates, configures and builds Release with two
-parallel jobs. Omit `-Generator` to use CMake's default Visual Studio
-generator. Use `-Jobs 1` to lower build concurrency or `-Debug` for Debug.
-
-The expected Release output is
-`build/repro/cmake/Release/third_age_recomp.exe`. Keep the entire
-`build/repro/` tree private. It contains generated game code and analysis.
-The script leaves the existing `build/Release/`, `src/recomp/`, and
-`vendor/xboxrecomp/` working trees alone.
+The default is x64 Release with two jobs. Use `-Jobs 1` for lower
+concurrency or `-Debug` for Debug. The expected output is
+`build/combat-candidate/cmake/Release/third_age_recomp.exe`. Keep the
+whole build directory private. It contains generated code and analysis.
+See [repeat builds](#repeat-builds-and-troubleshooting) for subsequent runs.
 
 ## Launch the Release build
 
-Use a D3D12-capable GPU for the default renderer. For a muted test,
-connect an XInput controller and run from the repository root in PowerShell.
+Use a D3D12-capable GPU and a physical XInput controller. In a fresh
+PowerShell window at the project root, run the following for a muted
+comparison. The example creates a separate save directory on first use.
+Keep this path for reload tests or choose another empty folder for a new run.
+
+```powershell
+$env:THIRDAGE_SAVE_DIR = Join-Path $PWD 'build\combat-candidate\test-saves'
+New-Item -ItemType Directory -Force -Path $env:THIRDAGE_SAVE_DIR | Out-Null
+$env:RECOMP_AUDIO_MUTE = '1'
+$env:RECOMP_NV2A_PROJECTIVE_EDGE_RULE = '1'
+.\build\combat-candidate\cmake\Release\third_age_recomp.exe
+```
+
+The edge rule matches the Wraith benchmark. Omit that line for the default
+raster settings. Leave `RECOMP_USB` **unset** for native XInput. Even a
+value of `0` selects the USB research path. To compare software rendering,
+set `$env:THIRDAGE_SOFTWARE_RENDERER = '1'` before launching. Remove the
+variable entirely to restore D3D12. Closing the PowerShell window discards
+these session settings. The executable does not include the automated
+benchmark controller or frame sampler.
+
+## Isolated D3D12 combat candidate
+
+The unified build includes the per-draw vertex cache, camera and combat
+effects, short strips and group-local material reuse. The wrapper passes
+a single `THIRDAGE_RENDER_PROFILE` to CMake. It clears the previous
+individual experimental switches when reconfiguring. Use the script for
+the first rebuild of an old candidate tree. The standard comparison
+executable is `build/repro/cmake/Release/third_age_recomp.exe`.
+
+### Combat collector options
+
+The candidate defaults to `-Collector Combined`. To compare profiles in
+the same candidate tree, run one build at a time with the game closed.
+Each build replaces only the candidate executable.
 
 ~~~powershell
-$env:RECOMP_AUDIO_MUTE = '1'
-.\build\repro\cmake\Release\third_age_recomp.exe
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -CombatCandidate -SkipAnalysis -Collector Verify -Generator "Visual Studio 17 2022"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -CombatCandidate -SkipAnalysis -Collector Combined -Generator "Visual Studio 17 2022"
 ~~~
 
-The mute variable applies to this PowerShell session and its children.
-To clear it before another launch, run `Remove-Item Env:RECOMP_AUDIO_MUTE`.
-For software rendering, set `$env:THIRDAGE_SOFTWARE_RENDERER = '1'` before
-launch. Remove that variable to return to D3D12.
+| Collector | Fixed-function short strips | Texture comparison within a pending group |
+| --- | --- | --- |
+| Reference | Original triangle loop | Compare every lookup |
+| Geometry | Optimized | Compare every lookup |
+| Verify | Optimized with scalar checks | Compare every reuse and recheck before upload |
+| Combined | Optimized | Reuse matching sources and recheck before upload |
+
+All four retain the current combat effects and per-draw vertex cache.
+For eligible strips, `Verify` compares predicted direct vertex counts and
+bytes with the ordinary collector and stops on discrepancies. Use it
+before timing a new workload. See the [Wraith cut measurements](docs/GPU_EFFECTS_COMPARISON.md#wraith-camera-cut-and-direct-vertex-collection).
+`Combined` assumes that the guest leaves each reused source unchanged
+inside the pending group. A transient change restored before upload can
+escape its check. Use `Geometry` for the fast strip path with conservative
+material comparisons. The standard build does not select these options.
+
+### Collector tests
+
+Run the [host-only tests](docs/GPU_EFFECTS_COMPARISON.md#host-checks)
+in an x64 Developer PowerShell. They cover clip edges, strip winding,
+buffer capacity, fallback and material changes. The [vblank test](docs/NEW_GAME_TRANSITION.md#opening-party-and-vblank-publication)
+checks callback ordering. These tests require no game launch. Running
+`Verify` through combat is a separate runtime check.
 
 ## What the script uses
 
 The submodule HEAD must match `d6c032e16a0f247ff19e1171ed959229370400f5`.
-The script clones that commit locally into `build/repro/xbox`, checks and
+In the selected build directory, the script clones that commit into `xbox/`, checks and
 applies the [flag-join patch](research/xboxrecomp-flag-joins.patch) there,
 and runs the tools from that copy. No manual patching is needed. Changes
 in the original submodule working tree are excluded.
@@ -93,12 +151,12 @@ Eleven other addresses enter existing functions. The shared-entry
 generator replaces their unresolved stubs with alternate entries into
 eight intact owners. It checks the original labels, preserves caller
 state and derives the dispatch length from the resulting sorted array.
-The replacements live under `build/repro/shared`. The untouched compiler
-output stays in `build/repro/recomp/gen`. See the
+Within the selected build directory the replacements live under `shared/`.
+The untouched compiler output stays in `recomp/gen/`. See the
 [shared-entry tests](docs/GHIDRA_EXTRACTOR_RECONCILIATION.md#muted-shared-entry-gameplay-regression).
 
 Function identification and ABI analysis run before split C generation.
-The script sets CMake's `THIRDAGE_RECOMP_DIR` to `build/repro/recomp`.
+The script sets `THIRDAGE_RECOMP_DIR` to that build's `recomp/` directory.
 Manual CMake builds still default to `src/recomp`.
 
 The script also prepares the guarded GP command service from the generated
@@ -128,23 +186,27 @@ capture-specialized vertex programs, profiling and input replay stay out
 of this target.
 
 Set `THIRDAGE_SOFTWARE_RENDERER=1` before startup to disable D3D12.
-Leave diagnostic environment variables unset. The standard build mirrors
+Both builds use read-ahead for eligible disc archives and wait for the
+matching vblank notification before resuming the game. Each mirrors
 the original clear in `001986C0` only for the event at `0023824C` and
 serializes it against the corresponding native signal. It uses native
 XInput by default. Use `RECOMP_AUDIO_MUTE=1` for muted tests.
 
 ## Repeat builds and troubleshooting
 
-After successful generation, reuse that output for an incremental build:
+After successful generation, use the same profile and generator.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -SkipAnalysis -Generator "Visual Studio 17 2022"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -CombatCandidate -SkipAnalysis -Generator "Visual Studio 17 2022"
 ```
 
-- A second full run refuses to overwrite `build/repro`. For a fresh build,
-  move **only** that directory aside to a private location. Also do this
-  after moving the checkout, switching generators or changing generation
-  inputs. Never delete the entire build tree to clear this cache.
+- For the standard comparison build, omit `-CombatCandidate` on both
+  the full and incremental commands. Its cache and generated inputs are
+  independent. Keep the Python environment for both.
+- A second full run refuses to overwrite an existing profile. To start
+  fresh after moving a checkout, changing generators or changing generation
+  inputs, move only that profile's directory to private storage. Preserve
+  test saves. Never delete the build tree to reset one profile.
 - `-SkipAnalysis` checks the pin, patch, seeds and manual source stamp
   plus key generated files. It cannot detect arbitrary edits to generated C.
 - If the pin differs, check for local work before updating submodules.
@@ -156,6 +218,26 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Ski
   targets first. Function counts vary with the compiler and seeds.
 
 ## Validation scope
+
+### Unified checkpoint, December 26, 2026
+
+A fresh export of the checkpoint sources built x64 Release with two jobs,
+a clean local checkout of the pinned runtime and only the matching XBE.
+The dry run left no build tree. Reference, Geometry, Verify and Combined
+then rebuilt in order with `-SkipAnalysis`. The final Combined renderer
+definitions matched the benchmark build. All 34 generated and overlay
+files in `recomp/gen`, `shared`, `gp` and `gpu` matched after normalizing
+line endings. The dispatch table has 14,118 distinct addresses. There
+are still 117 unresolved stub definitions and a C4717 recursion warning
+for `sub_0017F840`.
+
+The fresh export passed the strip test, both material modes and 4,096
+early-wake trials with no ordering errors. The standard profile was
+previewed. Neither executable was launched during this packaging check.
+The [muted combat evidence](docs/GPU_EFFECTS_COMPARISON.md#optimized-replay-with-screen-effects)
+comes from the earlier Combined replay with the same renderer settings.
+
+### Earlier standard build checks
 
 A clean checkout of parent `7f125be` with these build changes, the pinned
 submodule and only the matching XBE as game input produced a Windows x64
@@ -182,7 +264,7 @@ opens the movie. See [transition evidence](docs/NEW_GAME_TRANSITION.md).
 
 ### Clean callback regeneration and muted movie retest
 
-Full generation with the five seeds above produced 14,104 dispatch mappings,
+Full generation with the five callback seeds available at that stage produced 14,104 dispatch mappings,
 up from 14,099, with no old mappings removed. DisableActor matched the
 previously verified 524-instruction extent. The build check rejects the
 old dispatch table. The 128 static unresolved-target stubs remain.

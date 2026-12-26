@@ -2,7 +2,10 @@
 
 ## Current validation scope
 
-The latest Eregion chest test ran muted. It adds progression evidence only.
+The December 26 [unified combat replay](GPU_EFFECTS_COMPARISON.md#optimized-replay-with-screen-effects)
+and the earlier Eregion chest test ran muted. The [guarded service](../BUILD.md#what-the-script-uses)
+handles the relocated load and a bounded set of updates. These runs add
+progression evidence only.
 The isolated per-voice rate, stereo mix and limiter experiments below
 still need combat listening and synchronization checks. The working
 playback reference and DSP removal gates remain separate.

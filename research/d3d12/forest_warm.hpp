@@ -18,6 +18,12 @@ extern "C" int forest_warm() {
         auto& ctx=forest_context();
         reduction<true>(ctx);
         reduction<false>(ctx);
+#ifdef TA_COMBAT_EFFECTS
+        FogPass::prepare(ctx);
+        combat_reduction<CombatScale>(ctx);
+        combat_reduction<CombatPing>(ctx);
+        combat_reduction<CombatFeedback>(ctx);
+#endif
         prepare_chain(ctx);
         static UINT empty[640*464], result[20*464];
         float args[12]={};
@@ -50,6 +56,20 @@ extern "C" int forest_warm() {
         add(4,128,128,bc2,1);
         add(6,256,256,rgb,1);
         add(6,640,480,rgb,1);
+        // Additional simultaneous textures seen in the opening 120 forest flips.
+        // Allocate storage only. The first real draw still supplies every texel.
+        add(0,128,64,bc1,1,2);
+        add(0,256,128,bc1,1,3);
+        add(0,256,256,bc1,1);
+        add(0,128,128,bc1,1);
+        add(1,128,64,bc1,1,2);
+        add(1,128,128,bc1,1,2);
+        add(1,256,128,bc1,1,5);
+        add(2,256,256,bc1,4,3);
+        add(3,256,256,bc1,4,2);
+        add(3,128,128,bc1,4);
+        add(4,128,64,bc2,1);
+        add(5,128,128,bc1,4);
         // Commit upload pages now. No synthetic material is submitted.
         auto touch=[](Resource& buf) {
             void* mapped;

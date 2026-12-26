@@ -2,10 +2,6 @@
 import argparse
 from pathlib import Path
 import subprocess
-from nv2a_pixel_provenance import instrument_pixels
-from nv2a_render_timing import instrument_timing, instrument_scan_timing
-from native_input_replay_overlay import instrument_input
-from nv2a_drain_overlay import instrument_layout, instrument_scan, instrument_geometry
 
 
 def prepare_audio(root, original, apu_source, args):
@@ -357,6 +353,12 @@ void thirdage_clear_vblank_event(uint32_t object)
 
 
 def main():
+    # Only the standalone diagnostic instruments input and graphics.
+    from nv2a_pixel_provenance import instrument_pixels
+    from nv2a_render_timing import instrument_timing, instrument_scan_timing
+    from native_input_replay_overlay import instrument_input
+    from nv2a_drain_overlay import instrument_layout, instrument_scan, instrument_geometry
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--trace-gp-publication", action="store_true")

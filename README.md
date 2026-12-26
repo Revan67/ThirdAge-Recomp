@@ -1,5 +1,6 @@
 # The Lord of the Rings: The Third Age — Recomp
 
+[![Unified build](https://img.shields.io/badge/D3D12%20Combined-Wraith%20checkpoint-107C10)](docs/GPU_EFFECTS_COMPARISON.md#wraith-camera-cut-and-direct-vertex-collection)
 [![Standard build](https://img.shields.io/badge/standard%20build-Idrial%20arrival%20%28muted%29-107C10)](BUILD.md#standard-d3d12-combat-retest)
 [![Local milestone](https://img.shields.io/badge/local%20diagnostic-Eregion%20chest%20%28muted%29-blue)](docs/STATUS.md)
 [![Direct3D 12](https://img.shields.io/badge/D3D12-active%20development-blue)](research/d3d12/README.md)
@@ -16,11 +17,9 @@ An early-stage static recompilation of the North American original-Xbox release
 of *The Lord of the Rings: The Third Age* (`EA-095`, title ID `4541005F`,
 version 8) into a native Windows executable.
 
-The goal is playable native Windows execution using original legally supplied
-assets, not Xbox hardware reproduction. See the [active playability roadmap](docs/PLAYABILITY_ROADMAP.md)
-for gameplay, presentation, audio, controls and save/load acceptance criteria.
-The preserved playback build and the local gameplay diagnostic serve separate
-validation routes. The diagnostic has reached free exploration and a chest reward in Eregion.
+The project aims to make the original game playable on Windows using
+assets from a legally owned disc. See the [playability roadmap](docs/PLAYABILITY_ROADMAP.md)
+for battle, exploration, audio, controls and save/load criteria.
 
 This repository contains project-specific source code and research. Running the
 game requires assets from a legally owned copy. Xbox SDKs, game media, extracted
@@ -34,23 +33,21 @@ for preserved-build safeguards and temporary old-path compatibility.
 
 ## Current status
 
-**The standard Windows build reached Idrial’s arrival in a muted controller test.**
-The test used native XInput, skipped Gandalf’s movie and reached the first
-battle with Berethor at 177 HP. Attack and target confirmation led to Wraith
-Thrust and Idrial’s entrance. See the [test details](BUILD.md#standard-d3d12-combat-retest).
+**The unified D3D12 build reached Idrial’s arrival in a muted combat replay.**
+It combines the gameplay fixes, camera effects, per-draw vertex cache,
+short-strip collector and material reuse. Use [the Windows build guide](BUILD.md)
+to reproduce the **Combined** profile.
 
-Two earlier builds have separate results.
+| Build | What we verified |
+| --- | --- |
+| [Combined](docs/GPU_EFFECTS_COMPARISON.md#wraith-camera-cut-and-direct-vertex-collection) | Replayed Attack, Wraith Thrust, Berethor's fall and Idrial’s arrival. The replay harness stays separate from the build. |
+| [Standard](BUILD.md#standard-d3d12-combat-retest) | A physical controller on native XInput reached Idrial in an earlier muted test. |
+| [Exploration diagnostic](docs/GAMEPLAY_COVERAGE.md#current-coverage-matrix) | Reached free movement and the roadside shield reward in Eregion. |
+| [Playback reference](docs/WORKING_AUDIO_CHECKPOINT.md) | Audible movies and main-menu music. |
 
-- The preserved playback executable reached the menu with audible movies and menu music.
-- The muted gameplay diagnostic returned control after the tutorial prompts
-  and displayed the 3rd Age Gondorian Scouting Shield reward at the roadside
-  chest. Equipment changes and persistence remain unverified.
-
-**Next milestone:** use a physical controller to follow the path beyond the
-chest, finish the next encounter and verify the first save after a cold start.
-[Gameplay coverage](docs/GAMEPLAY_COVERAGE.md) separates verified actions
-from open tests. The exploration results used additional local diagnostic changes.
-The audio badge records local regression checks.
+**Next milestone** is to navigate beyond the chest with a physical controller,
+finish the next encounter and confirm that a save survives a cold start.
+Audio balance and physical play on Combined still need checking.
 
 ### Startup and playback
 
@@ -67,23 +64,22 @@ The audio badge records local regression checks.
 
 ## Direct3D 12 development
 
-We are actively building a **D3D12 renderer for Windows**. The standard build
-uses D3D12 for supported forest and battle draws. The separate gameplay
-diagnostic also tests additional effects and shader optimizations. Other draws
-still use the software renderer, which also serves as our accuracy reference.
-The preserved playback build remains separate.
+The active renderer uses D3D12 for supported forest, camera and combat
+draws. The CPU still processes commands and geometry and renders unsupported
+draws. The software path remains available for comparison.
 
-**30 FPS remains a target.** Performance varies during the overhead forest
-shot and combat effects. The battle transition revealed a color-write problem.
-Honoring the guest mask restored the forest through the leaves but slowed
-battle setup. The global option stays off by default while we investigate
-GPU support. See [renderer measurements](research/d3d12/README.md).
-
-The [roadmap](docs/PLAYABILITY_ROADMAP.md) prioritizes progression and saves.
-Camera clipping, combat audio balance and sustained frame pacing remain open.
+The [December 26 checkpoint](docs/GPU_EFFECTS_COMPARISON.md#optimized-replay-with-screen-effects)
+averaged **33.30 FPS** from Attack to Idrial’s arrival on the test machine.
+The Wraith camera cut averaged **22.08 FPS**. The direct collector saved
+2.89 ms per frame in a separate comparison of that cut. **30 FPS remains
+a target**, with progression and visual correctness taking priority.
+See [renderer notes](research/d3d12/README.md) for test conditions.
 
 ## Documentation
 
+- [Documentation index and research history](docs/README.md)
+- [Build, launch and collector options](BUILD.md)
+- [Gameplay coverage](docs/GAMEPLAY_COVERAGE.md) and [controller tests](docs/CONTROLLER_BRINGUP.md)
 - [Status, limitations and next milestone](docs/STATUS.md)
 - [New Game transition and early audio research](docs/NEW_GAME_TRANSITION.md)
 - [Native audio candidate and offline effects validation](docs/NATIVE_AUDIO_CANDIDATE.md)
@@ -102,14 +98,15 @@ Camera clipping, combat audio balance and sustained frame pacing remain open.
 | `docs/` | Intake notes and technical findings |
 | `vendor/xboxrecomp/` | Pinned public runtime/tooling fork |
 | `dump/` | Local game executable, extracted assets, and analysis output (ignored) |
-| `src/recomp/` | Locally generated recompilation sources (ignored) |
+| `build/combat-candidate/` | Unified build, generated code and local tool copy (ignored) |
+| `build/repro/` | Standard comparison build (ignored) |
 
 ## Requirements
 
 - 64-bit Windows with a D3D12-capable GPU for the default renderer
 - Visual Studio 2022 with Desktop development with C++ and a Windows SDK
 - CMake 3.21 or newer for the Visual Studio 2022 generator
-- 64-bit Python 3 and Capstone (tested with Python 3.14.5 and Capstone 5.0.7)
+- 64-bit Python 3.14 and the Capstone 5.0.9 package
 - Git with submodule support
 - A legally owned North American Xbox copy of the game
 
@@ -132,28 +129,22 @@ The rest of the extracted disc filesystem belongs beneath
 `dump/game_files/` as well. Game data is intentionally excluded by
 `.gitignore` and must never be committed or redistributed.
 
-See the [Windows build guide](BUILD.md) for prerequisites, regeneration
-and troubleshooting. In a fresh checkout with the matching XBE in place:
+From the checkout root in PowerShell with 64-bit Python 3.14 on PATH,
+build the unified profile using two jobs.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install capstone==5.0.7
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Generator "Visual Studio 17 2022"
+.\.venv\Scripts\python.exe -m pip install capstone==5.0.9
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1 -CombatCandidate -Generator "Visual Studio 17 2022"
 ```
 
 The [script](scripts/build.ps1) applies the [compiler fixes](research/xboxrecomp-flag-joins.patch)
-to a private copy of the pinned tools. The Release target is
-`build/repro/cmake/Release/third_age_recomp.exe`. The build does not
-launch the game or replace the playback executable. The script builds the guarded DSP
-command service, gameplay callbacks, scoped event reset and hybrid D3D12
-renderer. See [validation scope](BUILD.md#validation-scope) for the
-distinction between this build and the separate exploration diagnostic.
-
-Keep the full extracted game in `dump/game_files`. The executable can
-locate it from the nested Release directory.
-This is a development build, not an installable release. Diagnostic runs should
-be bounded and stopped afterward; closing a window must not trigger a relaunch
-loop.
+to a private clone of the pinned tools. It produces
+`build/combat-candidate/cmake/Release/third_age_recomp.exe` without
+launching the game. Follow the [muted launch instructions](BUILD.md#launch-the-release-build)
+for isolated saves and native controller input. See [repeat builds](BUILD.md#repeat-builds-and-troubleshooting)
+before rebuilding. Omitting `-CombatCandidate` selects the separate
+standard build. The preserved playback executable stays untouched.
 
 ## Local regression checks
 
@@ -168,6 +159,7 @@ cmake --build build/tests/apu_monitor --config Release --target apu_monitor_test
 
 Use `Debug` in both paths/configuration to check that build too. These test
 sources are included in the matching runtime submodule revision.
+For the unified build, run the [strip and material checks](BUILD.md#collector-tests).
 Additional renderer/compiler checks are described in the
 [verification notes](docs/STATUS.md#verification).
 

@@ -20,9 +20,10 @@ replaced. Independently written runtime changes follow that runtime's license
 unless explicitly marked otherwise; modified GPL-derived code remains GPL.
 The DSP directory README records pinned upstream provenance and local changes.
 
-The DSP interpreter is now linked for an opt-in private-copy bootstrap probe;
-it does not yet drive guest execution or output. When distributing this build,
-distribution of the combined executable must satisfy the GPL, while preserving
+Both scripted builds link the interpreter for guarded GP command execution.
+The [current service](../BUILD.md#what-the-script-uses) covers the relocated
+load and up to three live updates. Full DSP-produced playback remains open.
+Distribution of the combined executable must satisfy the GPL and preserve
 applicable MIT and other third-party notices. Directory labels do not exempt a
 linked combined program from GPL requirements. See the
 [GNU GPL FAQ on combining modules](https://www.gnu.org/licenses/old-licenses/gpl-2.0-faq.html#GPLStaticVsDynamic).

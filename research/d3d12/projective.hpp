@@ -3,6 +3,8 @@
 #endif
 // Offscreen, single-sample NV2A projective triangle replay.
 #include <windows.h>
+#include <algorithm>
+#include <cmath>
 #include <emmintrin.h>
 #ifdef TA_WIDE_DEPTH
 #include <immintrin.h>
@@ -91,7 +93,12 @@ struct Context {
     ComPtr<ID3D12GraphicsCommandList> list;
     ComPtr<ID3D12Fence> fence;
     ComPtr<ID3D12RootSignature> root;
-    ComPtr<ID3D12PipelineState> pipeline, blendWrite, blendRead, blendAddRead, particleAdd, particleAlpha, particleConstant, screenAlpha, screenAdd;
+#ifdef TA_INTEGER_FOG
+    // One fixed compute program per device context. Per-pass data stays in FogPass.
+    ComPtr<ID3D12RootSignature> fogRoot;
+    ComPtr<ID3D12PipelineState> fogPipeline;
+#endif
+    ComPtr<ID3D12PipelineState> pipeline, cameraDepth, blendWrite, blendRead, blendAddRead, particleAdd, particleAlpha, particleConstant, screenAlpha, screenAdd;
     ComPtr<ID3D12DescriptorHeap> srv, rtv, dsv;
     UINT64 serial = 0, stageTicks=0, unpackTicks=0;
     UINT64 frequency = 0;
@@ -257,6 +264,10 @@ struct Context {
         patch("saturate(2 * texel * p.color)",
           "(alphaRef==256 ? float4(texel.rgb,texel.a*p.color.a) : alphaRef==512 ? float4(texel.rgb*p.color.rgb,saturate(2*texel.a*p.color.a)) : saturate(2*texel*p.color))");
         patch("a > alphaRef", "a > (alphaRef & 255)");
+#ifdef TA_COMBAT_EFFECTS
+        patch("saturate(2*texel*p.color)", "((alphaRef>>8)==5 ? float4(saturate(2*texel.rgb*p.color.rgb),texel.a*p.color.a) : saturate(2*texel*p.color))");
+        patch("a >= alphaRef", "a >= (alphaRef & 255)");
+#endif
 #endif
         check(D3DCompile(shader.data(), shader.size(), nullptr, nullptr, nullptr,
                          "vs", "vs_5_0", 0, 0, &vs, nullptr));
@@ -291,6 +302,37 @@ struct Context {
         rt.DestBlend=rt.DestBlendAlpha=D3D12_BLEND_INV_SRC_ALPHA;
         rt.BlendOp=rt.BlendOpAlpha=D3D12_BLEND_OP_ADD;
         check(device->CreateGraphicsPipelineState(&p,IID_PPV_ARGS(&blendWrite)));
+#ifdef TA_CAMERA_Z
+        // Reconstruct guest depth from the unsnapped triangle in pixel space.
+        // Use the spare triangle constants also used by the screen path.
+        {
+            auto original=shader;
+            shader.insert(0,
+#include "guest_divide.inc"
+            );
+            patch("float4 ps(P p) : SV_TARGET {",R"(
+            float4 ps(P p, out float depthOut : SV_Depth) : SV_TARGET { {
+                precise float2 a=v0.xy,b=v1.xy,c=v2.xy,q=p.p.xy;
+                precise float area=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+                precise float wa=(c.x-b.x)*(q.y-b.y)-(c.y-b.y)*(q.x-b.x);
+                precise float wb=(a.x-c.x)*(q.y-c.y)-(a.y-c.y)*(q.x-c.x);
+                precise float wc=(b.x-a.x)*(q.y-a.y)-(b.y-a.y)*(q.x-a.x);
+                precise float z=guestDivide(wa*v0.z+wb*v1.z+wc*v2.z,area);
+                if(z<0 || z>16777215 || area==0) discard;
+                uint guestZ=uint(z)+uint(frac(z)>=0.5);
+                depthOut=guestDivide(float(guestZ),16777215.0); }
+            )");
+            ComPtr<ID3DBlob> shaderZ,errors;
+            auto hr=D3DCompile(shader.data(),shader.size(),nullptr,nullptr,nullptr,
+                               "ps","ps_5_0",D3DCOMPILE_IEEE_STRICTNESS,0,&shaderZ,&errors);
+            if(FAILED(hr) && errors) fprintf(stderr,"%s",(char*)errors->GetBufferPointer());
+            check(hr);
+            auto desc=p;
+            desc.PS={shaderZ->GetBufferPointer(),shaderZ->GetBufferSize()};
+            check(device->CreateGraphicsPipelineState(&desc,IID_PPV_ARGS(&cameraDepth)));
+            shader=original;
+        }
+#endif
 #ifdef TA_LIVE_VP
         std::string translated=shader+
 #ifdef TA_CHECK_VP
@@ -792,6 +834,9 @@ void finish_flat(UINT*);
 #ifdef TA_ASYNC
 #include "async_retire.hpp"
 #endif
+#ifdef TA_INTEGER_FOG
+#include "fog_pass.hpp"
+#endif
 double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw& d, const PgraphProjectiveVertex* vertices,
           const BYTE* texture, UINT* color, UINT* depth,
           const std::vector<UINT>& counts, const BYTE* const* textures=nullptr,
@@ -866,6 +911,18 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
         total += count;
     }
     if (total+tail != d.vertex_count || tail>48 || tail%3 || (tail && depth)) throw std::runtime_error("Invalid batch size");
+#ifdef TA_INTEGER_FOG
+    if(depth && !d.depth_write && states && slots && textures && !tail && !residentColor &&
+       !residentDepth && !getenv("TA_PAIR") && d.width==608 && d.height==464 &&
+       (states[slots[0]].alpha_ref==768 || states[slots[0]].alpha_ref==1024)){
+        static FogPass fog(ctx);
+        LARGE_INTEGER begin,end;
+        QueryPerformanceCounter(&begin);
+        fog.run(ctx,vertices,counts,slots,materials,states,textures,color,depth);
+        QueryPerformanceCounter(&end);
+        return 1e6*double(end.QuadPart-begin.QuadPart)/ctx.frequency;
+    }
+#endif
     check(ctx.allocator->Reset());
     if (!blend && !d.depth_write) throw std::runtime_error("Unsupported opaque depth state");
     auto pso=blend ? (d.depth_write ? ctx.blendWrite.Get() : ctx.blendRead.Get()) : ctx.pipeline.Get();
@@ -887,6 +944,18 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
 #else
     std::vector<UINT> z(depth ? d.width*d.height : 0);
     for (size_t i=0; i<z.size(); ++i) z[i] = depth[i] >> 8;
+#endif
+#ifdef TA_SYNC_CHAINS
+    // Share only the synchronous color surface. Surface::initialize
+    // proves the full input against completed readback before reuse.
+    // D24 is kept within a joined submission only. After a publication
+    // always re-import it, even when the guest addresses have not changed.
+    if(depth && !residentColor && !residentDepth && pitch==2560 && !tail &&
+       !verifyDepth && d.width==608 && d.height==464){
+        static Surface sharedColor(ctx,608,464,DXGI_FORMAT_B8G8R8A8_UNORM,
+            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        residentColor=&sharedColor;
+    }
 #endif
     auto& target = residentColor ? *residentColor : resources.target;
     auto& depthTarget = residentDepth ? *residentDepth : resources.depthTarget;
@@ -1032,8 +1101,13 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
             m.uploaded.assign(input,input+length);
             m.initialize(ctx,m.uploaded.data());
         }
+#ifdef THIRDAGE_STANDARD_RENDERER
+        if(++requests%4096==0)
+            fprintf(stderr,"[texture-cache] requests=%llu hits=%llu bytes=%llu saved=%llu\n",requests,hits,requested,saved);
+#else
         if(++requests%4096==0)
             fprintf(stderr,"[transfer-cache] %u %llu %llu %llu %llu\n",liveFlip,requests,hits,requested,saved);
+#endif
 #else
         m.initialize(ctx,textures ? textures[i] : texture);
 #endif
@@ -1154,9 +1228,20 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
     }
 #endif
     UINT batch=0, previous=UINT_MAX;
-    for (UINT count : counts) {
+    for (size_t run=0;run<counts.size();++run) {
+        UINT count=counts[run];
         if (slots) {
             UINT index=slots[batch++];
+#if defined(TA_JOIN_MATERIALS) && !defined(TA_LIVE_VP)
+            // Adjacent full triangles reference the identical immutable state
+            // and texture snapshot. Stay inside this submission and its fence.
+            if(depth && states && !tail && !verifyDepth){
+                while(run+1<counts.size() && slots[batch]==index){
+                    count+=counts[++run];
+                    ++batch;
+                }
+            }
+#endif
             if (index!=previous) {
                 previous=index;
                 if (states) {
@@ -1168,6 +1253,12 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
                         auto next=spec.alpha_ref==768 ? ctx.blendAddRead.Get() : ctx.blendRead.Get();
                         if(next!=pso) list->SetPipelineState(next);
                         pso=next;
+                    }else
+#endif
+#ifdef TA_CAMERA_Z
+                    if(depth && d.depth_write && spec.alpha_ref==512){
+                        if(pso!=ctx.cameraDepth.Get())list->SetPipelineState(ctx.cameraDepth.Get());
+                        pso=ctx.cameraDepth.Get();
                     }else
 #endif
                     if (depth && d.depth_write && blendMask) {
@@ -1277,6 +1368,16 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
 #endif
             list->SetPipelineState(pso);
         } else
+#endif
+#ifdef TA_CAMERA_Z
+        if(depth && pso==ctx.cameraDepth.Get()){
+            for(UINT i=first;i<first+count;i+=3){
+                float tri[3][4];
+                for(UINT j=0;j<3;++j) memcpy(tri[j],vertices[i+j].position,16);
+                list->SetGraphicsRoot32BitConstants(0,12,tri,16);
+                list->DrawInstanced(3,1,i,0);
+            }
+        }else
 #endif
         if (depth) list->DrawInstanced(count, 1, first, 0);
         else for (UINT i=first;i<first+count;i+=3) {

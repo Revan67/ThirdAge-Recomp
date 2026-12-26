@@ -1,5 +1,13 @@
 # DSP replacement: inventory and first increment
 
+## Gameplay build scope, December 26, 2026
+
+The [scripted builds](../BUILD.md#what-the-script-uses) enable a guarded
+relocated command 3 and up to three command-2 updates. The exact, zero-only
+49E2 restriction remains. The muted Wraith replay did not evaluate sample
+output, listening quality or synchronization. No additional DSP controls
+or changes to the playback removal criteria are part of this checkpoint.
+
 ## Scope realignment — 2026-11-02
 
 The [native playability roadmap](PLAYABILITY_ROADMAP.md) controls project

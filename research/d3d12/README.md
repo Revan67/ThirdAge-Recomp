@@ -2,15 +2,20 @@
 
 ## Current scope
 
-The isolated renderer reached the Eregion shield chest. During the leaf
+Use the [unified build instructions](../../BUILD.md#isolated-d3d12-combat-candidate)
+for live gameplay. The [Wraith checkpoint](../../docs/GPU_EFFECTS_COMPARISON.md#wraith-camera-cut-and-direct-vertex-collection)
+uses a per-draw vertex cache, short strips and material reuse. The muted
+replay averaged 33.30 FPS from Attack to Idrial’s arrival and 22.08 FPS
+during the Wraith cut. The standalone build requires no captures.
+
+An earlier isolated renderer reached the Eregion shield chest. During the leaf
 transition the guest disables color writes on two large triangles per
 flip. Enabling `RECOMP_NV2A_COLOR_MASK=1` removed the second blackout
 but slowed setup. Preserve depth behavior and compare masked draws before
 promoting this option. Sustained 30 FPS remains open. See the
 [matched runs](../../docs/NEW_GAME_TRANSITION.md#muted-new-game-through-idrial-comparison).
 
-Active development uses a separate muted gameplay build with software fallback.
-Live tests depend on locally generated code and diagnostic overlays. The replay
+The unified build retains software fallback. The offline replay
 instructions below cover captured draws only. Measurements below are specific to each configuration.
 
 ## Projective draw replay

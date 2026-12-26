@@ -1,7 +1,9 @@
 # Gameplay coverage
 
-The December 23 muted route confirmed exploration and a roadside chest
-reward. Next verify both sticks, the next encounter and cold save/reload.
+The [December 26 Combined replay](GPU_EFFECTS_COMPARISON.md#optimized-replay-with-screen-effects)
+reached Idrial after Wraith Thrust. The December 23 exploration diagnostic
+separately reached free movement and the roadside shield. Verify both
+sticks on Combined, the next encounter and a cold save/reload.
 See the [active roadmap](PLAYABILITY_ROADMAP.md).
 
 ## Historical preparation — November 3, 2026
@@ -70,8 +72,8 @@ No new presentation, listening or synchronization pass is claimed.
 | Route | Current disposition | Required evidence |
 | --- | --- | --- |
 | Preserved startup/menu playback | Historical scoped pass | Retain exact reference; recheck candidate before promotion |
-| Native menu selection | Physical USB New Game and first Attack confirmed in a separate test | Check sustained physical input and release during exploration |
-| New Game/opening content/first battle | Muted Attack, scripted defeat, Idrial and Adventure Mode verified | Retain as regression checks and monitor battle reveal |
+| Native menu selection | Physical XInput in Standard and USB in a separate diagnostic reached Attack | Check sustained physical input and release during exploration |
+| New Game/opening content/first battle | Combined replay reached Idrial. Earlier diagnostic reached Adventure Mode | Retain as regression checks and monitor battle reveal |
 | Exploration/event/area transition | Moved beyond the clearing, opened the roadside chest and saw the shield reward | Verify the next encounter, area transition and first save point |
 | Save/quit/relaunch/load | Unverified | Persisted game-state comparison, not just host file round-trip |
 | Party/ability/equipment changes and later battles | Unverified | Correct costs, targets, effects, rewards and continuity |

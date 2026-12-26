@@ -1,5 +1,27 @@
 # Project status
 
+## Unified combat checkpoint, December 26, 2026
+
+The [Combined build](../BUILD.md#isolated-d3d12-combat-candidate) brings
+the gameplay callbacks, guarded GP service, vblank ordering, disc read-ahead,
+combat effects, vertex cache, strip collector and group-local material reuse
+into one reproducible profile. The pinned XboxRecomp revision remains
+`d6c032e16a0f247ff19e1171ed959229370400f5`.
+
+The [muted replay](GPU_EFFECTS_COMPARISON.md#wraith-camera-cut-and-direct-vertex-collection)
+showed Berethor's attack, Wraith Thrust, the fall and Idrial's arrival.
+Attack through arrival averaged 33.30 FPS. The Wraith cut averaged 22.08
+FPS and missed the 33⅓ ms budget on all 81 flips. A separate verification
+run checked at least 33 million triangle decisions with no vertex mismatch.
+Full-frame equivalence, listening and physical controller progression
+through the next encounter remain open.
+
+The local Combined executable before the packaging cleanup had SHA-256
+`D2A60FEB493A7BE9BC3DB0BF944FE44E767BD39BCE71E322C3B22C5BF061041C`.
+It is separate from the benchmark replay. A [clean export](../BUILD.md#validation-scope)
+reproduced the generated sources and renderer definitions. The two playback
+reference hashes were unchanged.
+
 ## Clean Windows build
 
 The [standard Windows build](../BUILD.md) reached Idrial's arrival
@@ -11,7 +33,15 @@ Wraith Thrust and Idrial facing a Ringwraith were visible. The remaining
 117 stub definitions and existing recursion warning still need review.
 Later exploration results below belong to the separate diagnostic.
 
-## Current checkpoint — Eregion exploration, December 23, 2026
+## Opening battle party correction
+
+A Windows event could wake the game before its vblank callback updated
+the clock. The build now orders this wait after the matching notification.
+Two isolated muted runs showed Berethor in the opening battle. The run
+without party probes continued through his attack to Idrial's arrival.
+See [the clock and party traces](NEW_GAME_TRANSITION.md#opening-party-and-vblank-publication).
+
+## Prior checkpoint — Eregion exploration, December 23, 2026
 
 The isolated muted D3D12 build completed the tutorial, returned to free
 movement and displayed a shield reward after opening the roadside chest.
@@ -262,24 +292,25 @@ not a cross-machine benchmark, and user listening is not bit-exact audio proof.
 
 ## Known limitations
 
-- DSP replacement is underway: [inventory, evidence and removal gates](DSP_EXECUTION_PLAN.md).
-  Tested host memory apertures and audited bootstrap transport are local;
-  instruction execution and descriptor DMA remain incomplete.
-- The separate gameplay diagnostic reaches Eregion. Later battles and save/load remain unverified.
-- General 3D coverage, perspective/depth/stencil behavior and full shader
-  fidelity remain investigation areas; reaching the menu is not a playability claim.
-- GP/EP DSP execution remains stubbed. The pre-existing title DSP doorbell
-  workaround is not proof of real command execution or effects support.
+- Both script profiles prepare a guarded service for the relocated GP
+  load and up to three live updates. The exact zero-only 49E2 restriction
+  still applies. The remaining playback workarounds and GP/EP sample
+  processing are tracked in the [DSP plan](DSP_EXECUTION_PLAN.md).
+- The separate exploration diagnostic reached the roadside chest.
+  Later battles and save/load remain unverified.
+- Some draws still use software. Camera clipping, combat timing and
+  shader fidelity need further validation on the active route.
 - Explicit contiguous-memory backing is repaired for voice-table records.
   SGE/SSL/notifier/payload domains still need their own provenance audits.
-- Full voice resampling and audio/video synchronization are unverified.
+- Voice resampling was tested separately. Combat balance and end-to-end
+  audio/video synchronization remain open on Combined.
 - EA-only audio roughness needs comparison with the original before changing
   the now-working general audio path.
 - xemu fast-FPU mode changes an audio-resource identifier in this startup path.
   Use the documented software-FPU reference and compare equivalent milestones;
   do not copy that rounding bug or slow native playback to match a slow run.
-- Generated game code and private analysis are intentionally absent from Git;
-  the [clean Release build](../BUILD.md) was linked but has not been playtested.
+- Generated code and private captures stay local. The standard physical
+  controller test, Combined replay and exploration runs are separate results.
 
 ## Next milestone
 
@@ -294,12 +325,11 @@ For this checkpoint and future publications:
 1. Review root and runtime changes separately; preserve existing unrelated work.
 2. Exclude game dumps/assets, generated game code, Ghidra databases, logs,
    captures, saves, credentials and machine-specific configuration.
-3. Review and publish the runtime changes to the public fork, then pin that
-   reachable runtime commit in the parent repository. Do not publish a pointer
-   to an unpublished commit or assume dirty submodule content travels with it.
-4. Review the public docs and README, then commit/push only with approval.
-5. Resolve the root-license choice separately; do not infer it from the runtime.
-6. Add CI/release/license badges only when those underlying facilities exist.
+3. Preserve the pin for this checkpoint. If a later change needs a different
+   runtime revision, verify that commit is reachable on the public fork first.
+4. Check the clean build and local links. Publish only with approval.
+5. Retain the [GPL and third-party notices](LICENSING.md). Review binary
+   distribution separately from source publication.
 
 ## Evidence navigation
 

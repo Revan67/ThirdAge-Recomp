@@ -11,8 +11,9 @@ assets, not an Xbox hardware reproduction or whole-system-emulator launcher.
 
 ## Active gate — Eregion progression and persistence
 
-1. **Navigate with both sticks.** Repeat the forest route with physical USB
-   input. Check camera rotation, release, movement around bends and visibility
+1. **Navigate with both sticks.** Use a physical controller with native
+   XInput on the [unified build](../BUILD.md#launch-the-release-build).
+   Check camera rotation, release, movement around bends and visibility
    near foliage and the chest. The scripted route confirmed a shield reward.
 2. **Complete the next encounter.** Record encounter entry, party and targets,
    player and enemy turns, victory, rewards and return to exploration.
@@ -20,15 +21,16 @@ assets, not an Xbox hardware reproduction or whole-system-emulator launcher.
    reload and compare location, party, inventory and progression. Do not
    count title metadata or the presence of a save point as a successful save.
 
-Keep the preserved playback build separate. Sustained 30 FPS remains a
-goal. Recheck the overhead fog shot, Wraith effects, delayed reveal and
-audio balance when retesting presentation. Keep the global color mask
-experimental until D3D12 paths handle masked draws efficiently.
-See [measurements](../research/d3d12/README.md) and [status](STATUS.md).
+Keep the playback reference separate. The [Combined Wraith replay](GPU_EFFECTS_COMPARISON.md#optimized-replay-with-screen-effects)
+averaged 33.30 FPS from Attack to Idrial's arrival and 22.08 FPS in the
+camera cut. Use 30 FPS as a presentation target. Continue progression
+while tracking visible stalls, clipping, the delayed reveal and audio
+balance. Keep the global color mask experimental until masked draws are
+efficient. See [status](STATUS.md).
 
 ## Broader playability acceptance routes
 
-The [coverage matrix](GAMEPLAY_COVERAGE.md#phase6-coverage-matrix) tracks the broader routes. Use isolated saves, identified builds, and equivalent state milestones.
+The [coverage matrix](GAMEPLAY_COVERAGE.md#current-coverage-matrix) tracks the broader routes. Use isolated saves, identified builds, and equivalent state milestones.
 
 1. **New Game and battle:** load the opening content without a hang; reach and
    finish the first battle with responsive commands, correct turn/result handling,
@@ -155,7 +157,13 @@ frame, in the same route on native and windowed xemu. The user did not
 quantify the delay or attribute it to either toggle setting. The duration,
 reference difference, and cause remain unverified.
 
-### Open presentation performance issue — Eregion in-engine cinematic
+### Eregion in-engine cinematic
+
+The [December 26 replay](GPU_EFFECTS_COMPARISON.md#optimized-replay-with-screen-effects)
+averaged 50.76 FPS across the first 120 forest intervals. Other shots
+were slower. Keep the overhead fog view as a separate comparison.
+
+#### Earlier visual estimate
 
 During the muted 2026-12-12 first-battle run, the user reported very low
 frame rate in the forest cinematic and estimated 1–10 FPS by eye. The

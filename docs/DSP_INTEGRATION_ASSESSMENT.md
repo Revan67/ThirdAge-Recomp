@@ -1,6 +1,9 @@
 # DSP replacement integration assessment — 2026-10-12
 
-## Current scope note — 2026-11-02
+See the [December 26 command-service scope](DSP_EXECUTION_PLAN.md#gameplay-build-scope-december-26-2026)
+for the live subset in the scripted builds. The assessment below predates it.
+
+## Scope note — 2026-11-02
 
 This dated assessment describes the original-DSP lane, not a mandatory path to
 native-game completion. Consult the [active playability roadmap](PLAYABILITY_ROADMAP.md)

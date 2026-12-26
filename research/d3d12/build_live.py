@@ -1,4 +1,4 @@
-"""Link a new diagnostic executable from the separate gameplay build's object list."""
+"""Prepare the CMake renderer sources or link a separate diagnostic replay."""
 from pathlib import Path
 import subprocess
 import re
@@ -10,10 +10,14 @@ base = root / "dump/analysis/shared-entry-party-trace"
 build = base / "build"
 src = base / "source/vendor/xboxrecomp/src"
 out = root / "dump/analysis/d3d12-replay"
-standard = sys.argv[1:] == ["--standard"]
+candidate = sys.argv[1:] == ["--standard", "--combat-candidate"]
+standard = candidate or sys.argv[1:] == ["--standard"]
+if not standard and ("--combat-candidate" in sys.argv or "--standard" in sys.argv):
+    raise SystemExit("Use --standard with only the optional --combat-candidate flag")
 if standard:
-    src = root / "build/repro/xbox/src"
-    out = root / "build/repro/gpu"
+    work = root / "build" / ("combat-candidate" if candidate else "repro")
+    src = work / "xbox/src"
+    out = work / "gpu"
     sys.argv.extend(["--chain3", "--tutorial", "--battle-speed"])
 out.mkdir(exist_ok=True)
 def emit(name, data):
@@ -222,7 +226,6 @@ void indexed_report(unsigned frame) {
         scan=once(scan,"    forest_scan(0); return consumed;", "    extern void forest_end_scan(void); forest_end_scan(); forest_scan(0); return consumed;")
     emit("indexed_scan.c", '#include <stdlib.h>\n'+scan)
     if steady:
-        from stage_profile import once
         kernel=once(kernel,'if (s_gpu.tris_drawn && (s_gpu.tris_drawn % 500) == 0)',
             'static unsigned last_report; if (s_gpu.tris_drawn && s_gpu.tris_drawn!=last_report && (s_gpu.tris_drawn % 500) == 0 && (last_report=s_gpu.tris_drawn))')
         kernel=once(kernel,'if ((s_gpu.draws % 200) == 0)','if ((s_gpu.draws % 10000) == 0)')
@@ -231,8 +234,8 @@ void indexed_report(unsigned frame) {
             kernel=once(kernel,"if ((s_gpu.draws % 10000) == 0)", "if ((s_gpu.draws % 1000000) == 0)")
         # The launcher only needs screenshots up to New Game. Stop writing
         # transition BMPs without changing the window blit or guest events.
-        video=(src/"video/fb_present.c").read_text()
         if not standard:
+            video=(src/"video/fb_present.c").read_text()
             start=video.index('        static unsigned burst_frames;')
             end=video.index('        /* Four-second cadence',start)
             video=video[:start]+'''        if (InterlockedCompareExchange(&thirdage_transition_capture,1,1)) series=NULL;
@@ -314,10 +317,11 @@ void indexed_report(unsigned frame) {
         if not standard:
             (out/"steady_video.c").write_text(video)
         kernel=once(kernel,'void nv2a_pb_exec_report(void)\n{','void nv2a_pb_exec_report(void)\n{\n    if (forest.sample && forest.sample<180) return;')
-        import steady_vp
         if "--survey" in sys.argv:
+            import steady_vp
             kernel=steady_vp.survey(kernel)
         elif "--vp" in sys.argv:
+            import steady_vp
             kernel=steady_vp.generate(src,out,kernel,Path(sys.argv[sys.argv.index("--vp")+1]))
         kernel=once(kernel,'    forest_begin(projective,zeta);','    mask_source[0]=mask_source[1]=NULL; forest_begin(projective,zeta);')
         header=once(header,'++forest.sample;',r'''++forest.sample;
@@ -398,24 +402,40 @@ void indexed_report(unsigned frame) {
         if(!(++sampled%64)) fflush(capture);
     }
     if(forest.sample) ++vp_calls;""")
-    if "--fixed-cache" in sys.argv or "--check-fixed" in sys.argv:
-        if not clock_run or "--geometry" in sys.argv:
+    if standard or "--fixed-cache" in sys.argv or "--check-fixed" in sys.argv:
+        if not (standard or clock_run) or "--geometry" in sys.argv:
             raise ValueError("Fixed cache requires a separate clock run")
         if "--check-fixed" in sys.argv:
             kernel="#define TA_CHECK_FIXED 1\n"+kernel
-        kernel=once(kernel,"static void raster_projective(", '#include "fixed_cache.h"\nstatic void raster_projective(')
+        if not standard:
+            kernel="#define TA_DRAW_VERTEX_CACHE 1\n"+kernel
+        kernel=once(kernel,"static void raster_projective(",
+                    '#ifdef TA_DRAW_VERTEX_CACHE\n#include "fixed_cache.h"\n#endif\nstatic void raster_projective(')
         kernel=once(kernel,"    raster_clipped(vertices, argb, smooth, uv != NULL, zeta);",
-            """#ifdef TA_CHECK_FIXED
+            """#if defined(TA_DRAW_VERTEX_CACHE) && defined(TA_CHECK_FIXED)
     fixed_check_original(vertices, smooth, uv!=NULL);
 #endif
     raster_clipped(vertices, argb, smooth, uv != NULL, zeta);""")
         kernel=once(kernel,"    int textured;\n\n    if (!projective",
-            """    if (fixed_enabled && fixed_triangle(i0,i1,i2,argb,zeta)) return;
+            """#ifdef TA_DRAW_VERTEX_CACHE
+    if (fixed_enabled && fixed_triangle(i0,i1,i2,argb,zeta)) return;
+#endif
     int textured;
 
     if (!projective""")
-        kernel=once(kernel,"forest_begin(projective,zeta);","forest_begin(projective,zeta); fixed_begin(projective,zeta);")
-        kernel=once(kernel,"    forest_end(zeta);","    fixed_end(); forest_end(zeta);")
+        kernel=once(kernel,"forest_begin(projective,zeta);","forest_begin(projective,zeta);\n#ifdef TA_DRAW_VERTEX_CACHE\n    fixed_begin(projective,zeta);\n#endif")
+        kernel=once(kernel,"    forest_end(zeta);","#ifdef TA_DRAW_VERTEX_CACHE\n    fixed_end();\n#endif\n    forest_end(zeta);")
+        if standard:
+            kernel=once(kernel,'#include "fixed_cache.h"', """#include "fixed_cache.h"
+#ifdef TA_COMBAT_STRIPS
+#include "short_strips.h"
+#endif""")
+            kernel=once(kernel,"    for (i = 0; ; i++) {", """#ifdef TA_COMBAT_STRIPS
+    i = collect_fixed_strip(zeta);
+#else
+    i = 0;
+#endif
+    for (; ; i++) {""")
     joint="--joint-profile" in sys.argv
     if joint and ("--live-vp" not in sys.argv or "--profile-rcp" in sys.argv or "--check-vp" in sys.argv):
         raise ValueError("Joint profile requires timing-mode live VP")
@@ -480,11 +500,17 @@ static void geometry_flush_body(void) {""")
         for guard in ("if (!projective || !zeta)", "!surface_begin_batch((uint8_t*)xbox_GetMemoryOffset()))"):
             header=once(header,guard+" { forest_flush(); return; }",
                         guard+" { if(forest.paired) forest_flush(); return; }")
+    if "--coalesce" in sys.argv or standard:
+        # Ignore only identical pure state setters. No release, wait,
+        # clear or flip is elided. Pitch compares both packed fields.
         for field,value in (("format","s_gpu.format"),("pitch","(s_gpu.pitch | ((uint32_t)s_gpu.zeta_pitch<<16))"),
                             ("zeta_handle","s_gpu.zeta_handle"),("zeta_offset","s_gpu.zeta_offset"),
                             ("color_offset","s_gpu.color_offset")):
             key="forest_flush(); s_gpu."+field+" = param"
-            kernel=once(kernel,key,"if("+value+"!=param) "+key)
+            guard="if("+value+"!=param) "
+            if standard:
+                guard="\n#ifdef TA_COMBAT_EFFECTS\n"+guard+"\n#endif\n"
+            kernel=once(kernel,key,guard+key)
     if standard:
         header=once(header, "++forest.flips;", r"""++forest.flips;
     if (forest.enabled && forest.groups && !(forest.sample % 120))
@@ -534,15 +560,6 @@ if "--ay8" in sys.argv:
     }
 #endif
     observation.sw[bin].tris++;""")
-    if "--camera-blend" in sys.argv:
-        kernel=once(kernel,'static uint32_t linear_twin(', '#include "camera_blend.h"\nstatic uint32_t linear_twin(')
-        kernel=once(kernel,'    fmt = tex->color;', """    fmt = tex->color;
-    if(fmt==0xb && tex->format_word==0x07710b29 && tex->width==128 && tex->height==128){
-        const uint32_t *pal=camera_palette(tex);
-        if(!pal) return 0;
-        *argb=pal[mem[tex->offset+swizzle_offset(u,v,128,128)]];
-        return 1;
-    }""")
     kernel=once(kernel,'static void forest_raster(', '#include "release_overlap.h"\nstatic void forest_raster(')
     start=kernel.index('case 0x1D70: { if(forest.batches)')
     end=kernel.index('            static unsigned errors;',start)
@@ -730,6 +747,17 @@ if "--bc2-point" in sys.argv:
                 }
             }
             uint32_t fragment_argb = argb;''')
+if standard or ("--ay8" in sys.argv and "--camera-blend" in sys.argv):
+    kernel=once(kernel,'static uint32_t linear_twin(', '#ifdef TA_CAMERA_BLEND\n#include "camera_blend.h"\n#endif\nstatic uint32_t linear_twin(')
+    kernel=once(kernel,'    fmt = tex->color;', """    fmt = tex->color;
+#ifdef TA_CAMERA_BLEND
+    if(fmt==0xb && tex->format_word==0x07710b29 && tex->width==128 && tex->height==128){
+        const uint32_t *pal=camera_palette(tex);
+        if(!pal) return 0;
+        *argb=pal[mem[tex->offset+swizzle_offset(u,v,128,128)]];
+        return 1;
+    }
+#endif""")
 emit("forest.c", kernel)
 if standard:
     source = (src / "nv2a/nv2a_pgraph_d3d11_projective.c").read_text()

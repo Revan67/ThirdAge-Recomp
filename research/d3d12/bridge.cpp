@@ -8,6 +8,70 @@
 #include "screen_reduce.hpp"
 
 static Context& forest_context() { static Context ctx; return ctx; }
+#ifdef TA_COMBAT_EFFECTS
+using CombatScale = ScreenReduce<false,false,false,false,false,true>;
+using CombatPing = ScreenReduce<false,false,false,false,true>;
+using CombatFeedback = ScreenReduce<false,false,false,true>;
+// The bridge has one forest_context. Warm and draw must use the same instances.
+template<class Pass> static Pass& combat_reduction(Context& ctx) {
+    static Pass instance(ctx);
+    return instance;
+}
+static ReductionSource& reduction_source(){
+    static ReductionSource previous;
+    return previous;
+}
+extern "C" int forest_scale_alpha(const PgraphProjectiveVertex* v,unsigned n,UINT* dst,const BYTE* src){
+    try{
+        auto& ctx=forest_context();
+        auto& pass=combat_reduction<CombatScale>(ctx);
+        PgraphProjectiveDraw d{};
+        d.width=d.height=d.right=d.bottom=256;
+        d.texture_width=640; d.texture_height=480; d.texture_bytes=640*480*4;
+        d.vertex_count=n;
+        pass.run(ctx,d,v,src,dst,&reduction_source());
+        return 1;
+    }catch(...){return 0;}
+}
+extern "C" int forest_diffuse_depth(const PgraphProjectiveVertex* v,unsigned n,UINT* dst,UINT* depth){
+    try{
+        auto& ctx=forest_context();
+        static FogPass pass(ctx);
+        pass.run(ctx,v,{n},nullptr,0,nullptr,nullptr,dst,depth,16,0,nullptr,depth);
+        return 1;
+    }catch(...){return 0;}
+}
+extern "C" int forest_ping(const PgraphProjectiveVertex* v,unsigned n,UINT* dst,const BYTE* src){
+    try{
+        auto& ctx=forest_context();
+        auto& pass=combat_reduction<CombatPing>(ctx);
+        PgraphProjectiveDraw d{};
+        d.width=d.height=d.right=d.bottom=d.texture_width=d.texture_height=256;
+        d.texture_bytes=256*256*4;
+        d.vertex_count=n;
+        pass.run(ctx,d,v,src,dst,&reduction_source());
+        return 1;
+    }catch(...){return 0;}
+}
+extern "C" int forest_feedback(const PgraphProjectiveVertex* v,UINT n,UINT* dst){
+    try{
+        auto& ctx=forest_context();
+        auto& pass=combat_reduction<CombatFeedback>(ctx);
+        PgraphProjectiveDraw d{};
+        d.width=d.height=d.right=d.bottom=256;d.vertex_count=n;
+        pass.run(ctx,d,v,nullptr,dst);
+        return 1;
+    }catch(...){return 0;}
+}
+extern "C" int forest_color_only(const PgraphProjectiveVertex *v,unsigned count,unsigned mode,UINT *dst,const BYTE* image){
+    try {
+        auto& ctx=forest_context();
+        static FogPass pass(ctx);
+        pass.run(ctx,v,{count},nullptr,0,nullptr,nullptr,dst,nullptr,mode,0,nullptr,nullptr,image);
+        return 1;
+    } catch (...) {return 0;}
+}
+#endif
 #ifdef TA_AY8
 extern "C" int forest_ay8(const BYTE *params,const BYTE *u,const BYTE *v,const BYTE *y,UINT *dest) {
     try {
@@ -84,6 +148,20 @@ extern "C" double forest_submit(const PgraphProjectiveDraw* state,
         const PgraphProjectiveDraw* states, const float* biases, UINT bc3Mask, UINT blendMask) {
     try {
         auto& context=forest_context();
+#ifdef TA_COMBAT_EFFECTS
+        if(blend==111 || blend==118){
+            static FogPass camera(context);
+            camera.run(context,vertices,std::vector<UINT>(counts,counts+batches),
+                       slots,materials,states,textures,color,depth,0,blend-100,biases,depth);
+            return 0;
+        }
+        if(blend==116 || blend==117 || blend==103 || blend==108 || blend==113 || blend==114 || blend==115){
+            static FogPass ordered(context);
+            ordered.run(context,vertices,std::vector<UINT>(counts,counts+batches),
+                        slots,materials,states,textures,color,depth,0,blend-100);
+            return 0;
+        }
+#endif
         if (blend==6) {
 #ifdef TA_STEADY
             auto& flat=reduction<true>(context);

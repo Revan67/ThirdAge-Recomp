@@ -9,15 +9,22 @@ static const uint32_t *camera_palette(const Texture *t){
 }
 static unsigned camera_profile(const Texture* t){
     const Nv2aCombiner* p=&s_gpu.combiner;
-    if(s_gpu.idx_count!=6 || !s_gpu.blend_enable || s_gpu.depth_clamp ||
+    int quad=0;
+#ifdef TA_COMBAT_EFFECTS
+    quad=s_gpu.idx_count==4 && t->format_word==0x08840c29 &&
+         s_gpu.transform_mode==4 && t->addr_u==1 && t->addr_v==1;
+#endif
+    if((s_gpu.idx_count!=6 && !quad) || !s_gpu.blend_enable || s_gpu.depth_clamp ||
        (t->filter&0x0fff0000)!=0x02060000 || t->control!=0x4003ffc0 ||
        !p->configured || p->control!=1 || p->shader!=1 ||
        p->rgb_out[0]!=0xc00 || p->alpha_in[0]!=0x18140000 ||
        p->final[0]!=12 || p->final[1]!=0x1c80) return 0;
     if(t->format_word==0x07710b29 && t->width==128 && t->height==128 &&
        p->rgb_in[0]==0x08200000 && p->alpha_out[0]==0xc00 && camera_palette(t)) return 10;
+#ifndef TA_CAMERA_P8_ONLY
     if(t->format_word==0x08840c29 && t->width==256 && t->height==256 &&
        p->rgb_in[0]==0x08040000 && p->alpha_out[0]==0x10c00) return 11;
+#endif
     return 0;
 }
 static void expand_camera(uint8_t *dst,const uint8_t *src,const uint32_t *pal){

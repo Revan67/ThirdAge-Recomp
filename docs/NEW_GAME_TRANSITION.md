@@ -2,7 +2,10 @@
 
 ## Current route
 
-The separate muted diagnostic reached the roadside chest in Eregion.
+The [unified combat replay](GPU_EFFECTS_COMPARISON.md#optimized-replay-with-screen-effects)
+showed Berethor, Wraith Thrust and Idrial with the scoped
+[vblank handoff](#opening-party-and-vblank-publication). The separate
+muted exploration diagnostic reached the roadside chest in Eregion.
 See [the exploration run](#muted-exploration-beyond-the-clearing-af5wzc_9)
 and [the xemu comparison](#muted-new-game-through-idrial-comparison).
 The earlier transition stalls below refer to the builds under test then.
@@ -4265,3 +4268,58 @@ The Attack menu named Berethor at 177 HP. Two A presses were followed by
 Wraith Thrust and the Idrial movie open. Idrial was visible confronting
 the Ringwraith. No unresolved indirect call was logged. This was muted,
 with Gandalf's movie skipped. The run stopped after the arrival check.
+
+## Opening party and vblank publication
+
+**Observed on Windows, 2026-12-26.** The scoped event reset was active
+in the incorrect-party runs. It prevents a stale host signal, but a new
+signal can also wake the game before the guest callback publishes the
+new clock value.
+
+The original D3D routine at 00231BE0 increments the producer count,
+signals event 0023824C (return 00231CAE), then invokes the registered
+callback (return 00231CD7). The game registers 000BF1E0, which writes
+0030AF68. After the wait at 00198724, clock routine 0011F640 reads this
+word and compares it with the previous sample at 002FD284. The timer
+at 00189C3D requires a strictly positive elapsed delta when the
+remaining time is zero. Earlier xemu traces established a fresh
+published tick at this boundary. This is a host concurrency finding,
+not a claim of Xbox hardware timing.
+
+| Muted run | D3D count / consumed tick / previous tick (hex) | Request 012F | Before movie | First battle |
+|---|---|---|---|---|
+| Original successful ordering | 14AF / 14AF / 14AE | iteration 1 | five 2900 subtype 0 type 0x73 messages | generation 104, Berethor |
+| Original failed ordering | 139D / 139C / 139C | iteration 2 | no matching messages | generation 103, Idrial |
+| Scoped handoff | 1381 / 1381 / 1380 | iteration 1 | five matching messages | generation 104, Berethor |
+| Scoped handoff without party probes | unmeasured | unmeasured | earlier Berethor draw pattern | Berethor HUD and attack, then Idrial arrival |
+
+In the failure, the published word caught up by the timer check but
+the consumed delta was already zero. The 0019B170 consumer ran at
+iteration 1, ahead of installation. Resource 0872, index zero selected
+the wrong actor. Compare the loaded clock value, not a second sample
+afterwards. The successful original trace included an extra observation
+at wait return. The failed trace and its corrected counterpart kept the
+interval from wait return to clock load free of diagnostic logging.
+
+**Implementation.** The standard build overlays in
+[prepare_clean_audio.py](../research/prepare_clean_audio.py) use
+[vblank_delivery.c](../src/vblank_delivery.c) to serialize resumption
+of this successful wait with completion of the matching guest
+notification. The publisher owns the lock from just before signaling
+through callback return. The waiter acquires it only after the guest
+wait succeeds. The existing clear and SetEvent lock remains separate.
+No delta, party flag, message or script result is synthesized.
+
+**Validation.** [The Windows regression test](../research/test_vblank_delivery.c)
+places the wake before publication. The negative control omitted
+the handoff and recorded 4096 stale reads in 4096 trials. The fixed
+helper recorded zero. Unrelated events, other callbacks and a
+non-successful status are excluded. Compile the test and
+src/vblank_delivery.c with MSVC /std:c11 /I src from the project root,
+placing outputs in an ignored build directory.
+
+Both corrected muted replay runs matched Berethor's HUD portrait.
+The diagnostic without party probes showed Berethor attacking, then
+Wraith Thrust and Idrial facing the Ringwraith. The comparison used
+the same experimental renderer. No physical-input, sound or sustained
+frame-rate claim. These runs cover the observed race only.

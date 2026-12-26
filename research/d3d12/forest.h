@@ -39,25 +39,7 @@ static void forest_fail(const char *why) {
 static void forest_transfer(uint8_t *zeta,int publish);
 static void forest_flush(void);
 #ifdef TA_BATCH_LOCAL
-// Only immutable material snapshots from this unsubmitted group qualify.
-// Never infer identity from addresses across a flush or a release.
-static const uint8_t *materialSource[24];
-static unsigned materialSize[24],materialReuse;
-static int material_differs(unsigned slot,const uint8_t *p,unsigned bytes){
-    if(materialSource[slot]!=p || materialSize[slot]!=bytes)
-        return memcmp(p,forest.copies[slot],bytes);
-#ifdef TA_VERIFY_ASYNC
-    if(memcmp(p,forest.copies[slot],bytes)) forest_fail("material changed during collection");
-#endif
-    materialReuse|=1u<<slot;
-    return 0;
-}
-static void check_sources(void){
-    for(unsigned i=0;i<forest.materials;i++)
-        if((materialReuse & (1u<<i)) &&
-           memcmp(materialSource[i],forest.copies[i],materialSize[i]))
-            forest_fail("material changed before upload");
-}
+#include "group_material.h"
 #endif
 // Screen-space X8R8G8B8. Publish before any consumer or surface change.
 // Keep the small intermediate separate from the horse/flip landmark.
@@ -395,8 +377,15 @@ static void forest_vertex_barrier(void) {
 #ifdef TA_BATTLE
 #include "battle_check.h"
 #endif
+#ifdef TA_COMBAT_EFFECTS
+#include "color_only.h"
+#endif
+static int openingForest, sawProjective;
 static void forest_begin(int projective, uint8_t *zeta) {
     if (!FOREST_OPTION(TA_FOREST_DIR)) return;
+#ifdef TA_COMBAT_EFFECTS
+    if (fx_begin(projective,zeta)) return;
+#endif
     unsigned mode=screen_mode(projective);
     if (mode) {
         screen_begin(mode);
@@ -420,6 +409,21 @@ static void forest_begin(int projective, uint8_t *zeta) {
     const uint32_t available=xbox_ContiguousAllocatedBytes();
     const uint32_t offset=t->offset-XBOX_CONTIG_BASE;
     unsigned size=t->width, bytes=size*size/2;
+    // The first forest terrain precedes the horse that normally identifies
+    // the scene. Recognize its index stream only for this flip. Leave the
+    // actual sample counter and per-material validation unchanged.
+    if (!forest.sample && !sawProjective && !forest.paired && !FOREST_OPTION(TA_PAIR) &&
+        s_gpu.idx_count==24 && t->format_word==0x08810c29 && t->filter==0x02062000 &&
+        t->width==256 && t->height==256 && s_gpu.depth_func==0x206 &&
+        s_gpu.sample_mask==1 && s_gpu.alpha_enabled && !s_gpu.depth_clamp &&
+        s_gpu.combiner_ready && nv2a_rc_is_double_modulate(&s_gpu.combiner)) {
+        uint64_t signature=UINT64_C(14695981039346656037);
+        for (unsigned i=0;i<24;i++)
+            signature=(signature^s_gpu.idx[i])*UINT64_C(1099511628211);
+        openingForest=signature==UINT64_C(0x4d6366cf7d8aa54d);
+    }
+    sawProjective=1;
+    const int sceneKnown=forest.sample || openingForest;
     unsigned levels=(t->format_word>>16)&15;
     // The software path point samples DXT3 even with a linear BC1 filter word.
     unsigned blend=0;
@@ -433,8 +437,12 @@ static void forest_begin(int projective, uint8_t *zeta) {
 #endif
     int extra=0, additiveDepth=0, attack=0, bcParticle=0;
 #ifdef TA_BATTLE
-    additiveDepth=forest.sample && !forest.horse && !forest.paired &&
-        t->format_word==0x05510e29 && t->filter==0x02062000 &&
+    additiveDepth=sceneKnown && !forest.horse && !forest.paired &&
+        t->format_word==0x05510e29 && (t->filter==0x02062000
+#ifdef TA_COMBAT_EFFECTS
+        || (t->filter==0x02063f24 && t->control==0x4003ffc0)
+#endif
+        ) &&
         size==32 && t->height==32 && t->color==0xe &&
         s_gpu.blend_enable && s_gpu.blend_dfactor==1 && !s_gpu.depth_write &&
         !s_gpu.alpha_enabled && !s_gpu.depth_clamp;
@@ -442,9 +450,12 @@ static void forest_begin(int projective, uint8_t *zeta) {
 #ifdef TA_FOREST_EE
     // Only the observed Eregion double-modulate BC2 profile. Depth GEQUAL
     // remains enabled. No depth writes, no alpha test, point sampling.
-    if(forest.sample && !forest.horse && !forest.paired && !forest.ready &&
-       t->format_word==0x07710e29 && size==128 && t->height==128 &&
-       (t->filter==0x02063f2f || t->filter==0x02063f3e || t->filter==0x02063f4b) &&
+    // Single-level BC2 uses level zero in both paths. The low 12 bits
+    // vary with LOD bias. Keep the filter mode and addressing fixed.
+    if(sceneKnown && !forest.horse && !forest.paired &&
+       ((t->format_word==0x07710e29 && size==128) ||
+        (t->format_word==0x06610e29 && size==64)) && t->height==size &&
+       (t->filter & 0xfffff000u)==0x02063000 && t->control==0x4003ffc0 &&
        t->addr_u==1 && t->addr_v==1 && !s_gpu.depth_clamp &&
        !s_gpu.depth_write && s_gpu.depth_func==0x206 && !s_gpu.alpha_enabled &&
        s_gpu.blend_enable && nv2a_rc_is_double_modulate(&s_gpu.combiner)){
@@ -453,7 +464,13 @@ static void forest_begin(int projective, uint8_t *zeta) {
     }
 #endif
     // DXT3 particle quads with ALWAYS and a read-only z target.
-    attack=forest.sample && !forest.paired && !forest.horse && !forest.ready &&
+    // Opening forest particles follow the horse draw, including sample zero.
+    // Reuse the ALWAYS, read-only additive pipeline for this exact state.
+    int openingParticle=forest.ready && !forest.horse && !forest.paired &&
+        t->format_word==0x07710e29 && t->filter==0x02063f2e &&
+        size==128 && t->height==128 && t->addr_u==1 && t->addr_v==1 &&
+        s_gpu.blend_dfactor==NV097_BLEND_ONE;
+    attack=(openingParticle || (sceneKnown && !forest.paired && !forest.horse && !forest.ready)) &&
         s_gpu.depth_func==0x207 && !s_gpu.depth_write && !s_gpu.depth_clamp &&
         !s_gpu.alpha_enabled && s_gpu.blend_enable && t->color==0xe &&
         (size==32 || size==64 || size==128) && t->height==size && levels==1 &&
@@ -462,13 +479,19 @@ static void forest_begin(int projective, uint8_t *zeta) {
     if (attack) {
         additiveDepth=s_gpu.blend_dfactor==NV097_BLEND_ONE;
         extra=additiveDepth ? 6 : 7;
+#ifdef TA_SYNC_CHAINS
+        // This exact read-only BC2 draw sits between GEQUAL particle
+        // groups. Carry ALWAYS on the material, not on the entire batch.
+        if(openingParticle && additiveDepth && t->control==0x4003ffc0)
+            extra=12;
+#endif
         blend=2;
     }
-    if (forest.sample && !forest.horse && !forest.paired &&
+    if (sceneKnown && !forest.horse && !forest.paired &&
         t->format_word==0x08840c29 && t->filter==0x02062000 &&
         size==256 && t->height==256 && !s_gpu.blend_enable && !s_gpu.depth_clamp)
         extra=1;
-    if (forest.sample && !forest.horse && !forest.paired && levels==1 &&
+    if (sceneKnown && !forest.horse && !forest.paired && levels==1 &&
         !s_gpu.depth_clamp && (t->filter&0x0fff0000)==0x02060000 &&
         (size==128 || size==256) && (t->height==size || t->height==size/2)) {
         if(t->color==0xc && !s_gpu.blend_enable && (size==128 || size!=t->height)) {
@@ -482,7 +505,7 @@ static void forest_begin(int projective, uint8_t *zeta) {
 #endif
     if (s_gpu.blend_enable) {
 #ifdef TA_BATTLE
-        if (forest.sample && !forest.paired && !forest.horse && t->color==0xc &&
+        if (sceneKnown && !forest.paired && !forest.horse && t->color==0xc &&
             (size==128 || size==256) && (levels==1 || levels==4) &&
             (t->height==size || t->height==size/2) &&
             (t->filter&0x0fff0000)==0x02060000 && !s_gpu.depth_clamp) {
@@ -493,18 +516,27 @@ static void forest_begin(int projective, uint8_t *zeta) {
             blend=2;
         if (t->color==0xc && size==256) blend=1;
 #ifdef TA_CAMERA_BLEND
-        if(forest.sample && !forest.horse && !forest.paired && !s_gpu.depth_clamp){
+        if(sceneKnown && !forest.horse && !forest.paired && !s_gpu.depth_clamp){
             if(camera_profile(t)) blend=1;
+#ifndef TA_CAMERA_P8_ONLY
             if(t->filter==0x02062000 && ((t->format_word==0x06640c29 && size==64 && t->height==64) ||
                (t->format_word==0x08940c29 && size==512 && t->height==256))){
                 extra=4; blend=1; bytes=size*t->height/2;
             }
+#endif
         }
 #endif
 #ifdef TA_BATTLE
         if(extra==4 && levels==1 && !forest.ready && !s_gpu.depth_write &&
            s_gpu.depth_func==0x207 && s_gpu.blend_dfactor==NV097_BLEND_ONE &&
            FOREST_OPTION(RECOMP_NV2A_BC1_FILTER)) {
+#ifdef TA_COMBAT_EFFECTS
+            // Additive BC1 leaf overlay uses wrap, not the 256-square clamp profile.
+            if(t->format_word==0x07710c29 && size==128 && t->height==128 &&
+               t->control==0x4003ffc0 && t->addr_u==1 && t->addr_v==1 &&
+               !s_gpu.alpha_enabled && s_gpu.blend_sfactor==NV097_BLEND_SRC_ALPHA)
+                bcParticle=8;
+#endif
             if(t->format_word==0x08810c29 && size==256 && t->height==256 &&
                t->addr_u==3 && t->addr_v==3 && !s_gpu.alpha_enabled &&
                s_gpu.blend_sfactor==NV097_BLEND_SRC_ALPHA) bcParticle=8;
@@ -518,8 +550,79 @@ static void forest_begin(int projective, uint8_t *zeta) {
             }
         }
 #endif
-        if (!blend || (bcParticle!=9 && s_gpu.blend_sfactor!=NV097_BLEND_SRC_ALPHA) ||
-            (!additiveDepth && s_gpu.blend_dfactor!=NV097_BLEND_ONE_MINUS_SRC_ALPHA) ||
+#ifdef TA_COMBAT_EFFECTS
+        if(sceneKnown && !forest.paired && !forest.horse && !forest.ready &&
+           levels==1 && !s_gpu.depth_write && !s_gpu.depth_clamp && !s_gpu.alpha_enabled &&
+           (s_gpu.depth_func==0x206 || s_gpu.depth_func==0x207) &&
+           s_gpu.blend_dfactor==NV097_BLEND_ONE &&
+           ((t->addr_u==1 && t->addr_v==1) ||
+            (size==64 && t->addr_u==3 && t->addr_v==3 && s_gpu.depth_func==0x206)) &&
+           t->height==size && t->control==0x4003ffc0 && (t->filter&0xfffff000u)==0x02063000 &&
+           ((size==64 && t->format_word==0x06610c29) ||
+            (size==128 && t->format_word==0x07710c29) ||
+            (size==256 && t->format_word==0x08810c29)) && FOREST_OPTION(RECOMP_NV2A_BC1_FILTER)){
+            extra=bcParticle=15; blend=2; additiveDepth=1; attack=s_gpu.depth_func==0x207;
+            bytes=size*size/2;
+        }
+        if(sceneKnown && !forest.paired && !forest.horse && !forest.ready &&
+           levels==1 && s_gpu.depth_write && !s_gpu.depth_clamp && s_gpu.depth_func==0x206 &&
+           s_gpu.alpha_enabled && s_gpu.alpha_func==0x204 && !s_gpu.alpha_ref &&
+           s_gpu.blend_sfactor==NV097_BLEND_CONSTANT_ALPHA && !s_gpu.blend_constant_alpha &&
+           s_gpu.blend_dfactor==0x8004 && t->control==0x4003ffc0 &&
+           t->addr_u==1 && t->addr_v==1 && t->filter==0x02063f09 &&
+           ((t->format_word==0x06710c29 && size==128 && t->height==64) ||
+            (t->format_word==0x07710c29 && size==128 && t->height==128) ||
+            (t->format_word==0x07810c29 && size==256 && t->height==128) ||
+            (t->format_word==0x08810c29 && size==256 && t->height==256)) &&
+           FOREST_OPTION(RECOMP_NV2A_BC1_FILTER)){
+            extra=18; blend=1; bytes=size*t->height/2;
+        }
+        // Preserve the existing software configuration when constant
+        // alpha is unavailable: accepted pixels replace the destination.
+        if(sceneKnown && !forest.paired && !forest.horse && !forest.ready &&
+           levels==1 && !s_gpu.depth_write && !s_gpu.depth_clamp &&
+           s_gpu.depth_func==0x207 && s_gpu.blend_dfactor==NV097_BLEND_ONE &&
+           s_gpu.blend_sfactor==NV097_BLEND_CONSTANT_ALPHA && !s_gpu.blend_constant_alpha &&
+           t->format_word==0x07710c29 && t->filter==0x02062000 && t->control==0x4003ffc0 &&
+           size==128 && t->height==128 && t->addr_u==1 && t->addr_v==1 &&
+           s_gpu.alpha_enabled && s_gpu.alpha_func==0x204 && !s_gpu.alpha_ref &&
+           FOREST_OPTION(RECOMP_NV2A_BC1_FILTER)){
+            extra=bcParticle=17; blend=2; additiveDepth=attack=1;
+        }
+        // These overlays double RGB only. Alpha is texture times diffuse.
+        const Nv2aCombiner *rc=&s_gpu.combiner;
+        if(sceneKnown && !forest.paired && !forest.horse && !forest.ready &&
+           levels==1 && !s_gpu.depth_write && !s_gpu.depth_clamp &&
+           s_gpu.depth_func==0x207 && s_gpu.blend_dfactor==NV097_BLEND_ONE_MINUS_SRC_ALPHA &&
+           t->control==0x4003ffc0 && (t->filter&0xfffff000u)==0x02063000 &&
+           rc->configured && rc->shader==1 && rc->control==1 &&
+           rc->rgb_in[0]==0x08040000 && rc->rgb_out[0]==0x10c00 &&
+           rc->alpha_in[0]==0x18140000 && rc->alpha_out[0]==0xc00 &&
+           rc->final[0]==12 && rc->final[1]==0x1c80) {
+            if(t->format_word==0x05510c29 && size==32 && t->height==32 &&
+               t->addr_u==3 && t->addr_v==3 && (!s_gpu.alpha_enabled ||
+               (s_gpu.alpha_func==0x206 && s_gpu.alpha_ref==2)) &&
+               FOREST_OPTION(RECOMP_NV2A_BC1_FILTER)){
+                extra=bcParticle=13; attack=1; blend=2;
+            }
+            if(s_gpu.idx_count==4 && s_gpu.transform_mode==6 &&
+               ((!s_gpu.alpha_enabled) || (s_gpu.alpha_func==0x206 && s_gpu.alpha_ref==2)) &&
+               t->addr_u==t->addr_v &&
+               ((t->format_word==0x04410e29 && size==16 && t->height==16 && t->addr_u==3) ||
+                (t->format_word==0x05510e29 && size==32 && t->height==32 && t->addr_u==1) ||
+                (t->format_word==0x04510e29 && size==32 && t->height==16 && t->addr_u==3) ||
+                (t->format_word==0x05410e29 && size==16 && t->height==32 && t->addr_u==1))){
+                extra=16; attack=1; blend=2;
+            }
+            if(t->format_word==0x06710e29 && size==128 && t->height==64 &&
+               t->addr_u==1 && t->addr_v==1 && s_gpu.alpha_enabled &&
+               s_gpu.alpha_func==0x206 && s_gpu.alpha_ref==2){
+                extra=14; attack=1; blend=2;
+            }
+        }
+#endif
+        if (!blend || (extra!=18 && bcParticle!=9 && bcParticle!=17 && s_gpu.blend_sfactor!=NV097_BLEND_SRC_ALPHA) ||
+            (extra!=18 && !additiveDepth && s_gpu.blend_dfactor!=NV097_BLEND_ONE_MINUS_SRC_ALPHA) ||
             s_gpu.blend_equation!=NV097_BLEND_FUNC_ADD) {
             if (forest.batches && (forest.zeta!=zeta || forest.offset!=dma_resolve(s_gpu.color_offset) ||
                 s_gpu.pitch!=2560 || s_gpu.zeta_pitch!=2560)) forest_flush();
@@ -528,7 +631,7 @@ static void forest_begin(int projective, uint8_t *zeta) {
     }
     int bc3=forestOptions.dxt5 && t->color==0x0f && size==128 && t->height==64 && levels==4 && !s_gpu.blend_enable;
 #ifdef TA_BATTLE
-    if (forest.sample && !forest.paired && !forest.horse && forestOptions.dxt5 &&
+    if (sceneKnown && !forest.paired && !forest.horse && forestOptions.dxt5 &&
         t->color==0xf && !s_gpu.blend_enable && !s_gpu.depth_clamp &&
         (levels==1 || levels==4) && (size==128 || size==256) &&
         (t->height==size || t->height==size/2) && !bc3) {
@@ -536,7 +639,7 @@ static void forest_begin(int projective, uint8_t *zeta) {
     }
 #endif
 #ifdef TA_CAMERA_BLEND
-    unsigned camera=forest.sample && !forest.horse && !forest.paired ? camera_profile(t) : 0;
+    unsigned camera=sceneKnown && !forest.horse && !forest.paired ? camera_profile(t) : 0;
     if(camera){
         extra=camera; blend=1;
         bytes=camera==10 ? 16384 : 32768;
@@ -553,7 +656,7 @@ static void forest_begin(int projective, uint8_t *zeta) {
     // DXT5 has 16 bytes per 4x4 block. All four extents are block aligned.
     if (bc3) { bytes=size*t->height;
         if (levels==4) bytes+=bytes/4+bytes/16+bytes/64; first=last=0; }
-    if ((!forest.horse && (!forest.sample || (!blend && forest.ready) || (!blend && !mip && !bc3 && !extra && size!=256 && size!=512))) ||
+    if ((!forest.horse && ((!sceneKnown && !attack) || (!blend && forest.ready) || (!blend && !mip && !bc3 && !extra && size!=256 && size!=512))) ||
         (!bc3 && !extra && t->height!=size) || (forest.horse && size!=128) ||
         s_gpu.clip_x!=32 || s_gpu.clip_y!=16 || s_gpu.clip_w!=576 || s_gpu.clip_h!=448 ||
         s_gpu.pitch<608*4 || s_gpu.zeta_pitch<608*4 || surface_bpp()!=4 ||
@@ -561,13 +664,13 @@ static void forest_begin(int projective, uint8_t *zeta) {
         (blend!=2 && (!s_gpu.depth_write || !s_gpu.alpha_enabled || s_gpu.alpha_func!=0x204 || s_gpu.alpha_ref)) ||
         s_gpu.sample_mask!=1 || !s_gpu.combiner_ready ||
 #ifdef TA_CAMERA_BLEND
-        (!camera && !nv2a_rc_is_double_modulate(&s_gpu.combiner)) || !t->valid ||
+        (!camera && extra!=13 && extra!=14 && extra!=16 && !nv2a_rc_is_double_modulate(&s_gpu.combiner)) || !t->valid ||
         (!camera && blend!=2 && !bc3 && t->color!=0x0c) ||
 #else
         !nv2a_rc_is_double_modulate(&s_gpu.combiner) || !t->valid || (blend!=2 && !bc3 && t->color!=0x0c) ||
 #endif
         (!mip && !bc3 && levels!=1) || (t->format_word&0xf4)!=0x20 ||
-        (!attack && (t->addr_u!=1 || t->addr_v!=1)) ||
+        (!attack && extra!=15 && (t->addr_u!=1 || t->addr_v!=1)) ||
         offset>=available || available-offset<bytes ||
         (s_gpu.depth_range_written&1 && s_gpu.depth_min!=0) ||
         (s_gpu.depth_range_written&2 && s_gpu.depth_max!=16777215.0f) ||
@@ -583,7 +686,7 @@ static void forest_begin(int projective, uint8_t *zeta) {
     // software fallback and semaphore flushes below and in the kernel.
     if(forest.batches && battle_kind==12 && !forest.draw.depth_write &&
        !extra && !overlay && !attack && !additiveDepth && blend==2 &&
-       forest.sample && !forest.horse && !forest.paired && !forest.ready &&
+       sceneKnown && !forest.horse && !forest.paired && !forest.ready &&
        t->format_word==0x06610e29 && size==64 && t->height==64 &&
        !s_gpu.depth_clamp && !s_gpu.depth_write && !s_gpu.alpha_enabled &&
        s_gpu.depth_func==0x206 && s_gpu.blend_enable &&
@@ -600,6 +703,13 @@ static void forest_begin(int projective, uint8_t *zeta) {
     if (!(forest.flips%97)) mergedBC2=0;
 #endif
 #ifdef TA_CAMERA_BLEND
+#ifdef TA_COMBAT_EFFECTS
+    // A depth-writing camera dispatch cannot include ordinary graphics draws.
+    if(forest.batches && (((battle_kind==10 || battle_kind==11)!=(camera!=0)) ||
+                          ((battle_kind==18)!=(extra==18)))){
+        forest_flush(); mergedBC2=0;
+    }
+#endif
     if(camera==10){
         uintptr_t p=(uintptr_t)camera_palette(t),c=(uintptr_t)s_surface,z=(uintptr_t)zeta;
         if((p<c+464*2560 && p+1024>c) || (p<z+464*2560 && p+1024>z)){
@@ -607,7 +717,7 @@ static void forest_begin(int projective, uint8_t *zeta) {
         }
         linear=0;
     }
-#ifndef TA_VERIFY_BLEND
+#if !defined(TA_VERIFY_BLEND) && !defined(TA_CAMERA_P8_ONLY)
     // Both camera materials have ordinary depth-write and SRC_ALPHA PSOs.
     // Only the pixel operation changes. Preserve other isolation rules.
     if(!(forest.batches && forest.draw.depth_write && forest.blend!=2 && blend!=2 &&
@@ -616,6 +726,11 @@ static void forest_begin(int projective, uint8_t *zeta) {
 #endif
 #endif
     if (forest.batches && !mergedBC2 && battle_kind!=extra &&
+#ifdef TA_COMBAT_EFFECTS
+        !((battle_kind==10 || battle_kind==11) && camera) &&
+        !((battle_kind==13 || battle_kind==14 || battle_kind==16) &&
+          (extra==13 || extra==14 || extra==16)) &&
+#endif
         (battle_kind>=6 || extra>=6 || battle_kind==2 || battle_kind==3 || extra==2 || extra==3 || forest.flips%97==0)) forest_flush();
 #endif
     int join=0;
@@ -651,6 +766,16 @@ static void forest_begin(int projective, uint8_t *zeta) {
         blend!=2 || overlay || extra==2,blend==2 && !overlay && extra!=2 && extra!=9 ? 7 : 4,0,0,bytes,linear};
 #ifdef TA_CAMERA_BLEND
 #ifdef TA_FOREST_EE
+#ifdef TA_COMBAT_EFFECTS
+    if(extra==16 || extra==13){
+        spec.alpha_ref=s_gpu.alpha_enabled?1282u:1280u;
+        spec.alpha_func=s_gpu.alpha_enabled?6:7;
+    }
+    if(extra==14){
+        spec.alpha_ref=1280u+(extra==14 ? 2u : 0u);
+        spec.alpha_func=extra==14 ? 6 : 7;
+    }
+#endif
     if(extra==12){
         // Private material tags, never guest alpha references.
         spec.alpha_ref=additiveDepth ? 768 : 1024;
@@ -756,13 +881,33 @@ static int forest_triangle(const float *a,const float *b,const float *c,
     if (!forest.collecting) return 0;
     float flat[3][4], unit[3]={1,1,1}, zero[3]={0};
     static const float unused_uv[4][3][2]={0};
+#ifdef TA_COMBAT_EFFECTS
+    if(fx_mode){
+        if(fx_mode==12){
+            if(!w && !z && !colors && feedback_triangle(a,b,c,uv,argb))return !fx_verify;
+            fx_publish();return 0;
+        }
+        if(!fx_source)uv=unused_uv;
+        if(fx_mode<=2 || fx_source){
+            if(fx_source && fx_mode!=14 && !(argb>>24))return !fx_verify;
+            if(w || z || colors) forest_fail("unexpected flat overlay");
+            for(unsigned i=0;i<3;i++) nv2a_rc_unpack(argb,flat[i]);
+            colors=flat; w=unit; z=zero;
+        }
+        if(!colors || !w || !z || filtered) forest_fail("unexpected diffuse overlay");
+    }
+#endif
     if (screen.mode==6) uv=unused_uv;
     if (screen.mode) {
         if (w || z || colors || filtered) forest_fail("screen vertices");
         for (unsigned i=0;i<3;++i) nv2a_rc_unpack(argb,flat[i]);
         colors=flat; w=unit; z=zero;
     }
-    if (!uv || !w || !z || !colors || !!filtered!=(screen.mode ? 0 : forest.states[forest.slots[forest.batches]].filter_linear) || forest.draw.vertex_count>59997)
+    if (!uv || !w || !z || !colors || !!filtered!=(
+#ifdef TA_COMBAT_EFFECTS
+        fx_mode ? 0 :
+#endif
+        screen.mode ? 0 : forest.states[forest.slots[forest.batches]].filter_linear) || forest.draw.vertex_count>59997)
         forest_fail("unexpected vertex profile");
     const float *xy[]={a,b,c};
     for (int i=0;i<3;++i) {
@@ -775,6 +920,9 @@ static int forest_triangle(const float *a,const float *b,const float *c,
         memcpy(v->diffuse,colors[i],sizeof(v->diffuse));
     }
 #ifdef TA_BATTLE
+#ifdef TA_COMBAT_EFFECTS
+    if(fx_mode) return !fx_verify;
+#endif
     if (screen.mode ? screen_check : battle_check) return 0;
 #endif
     return forest.enabled && !forest.paired;
@@ -802,6 +950,20 @@ static void forest_end(uint8_t *zeta) {
     if (!forest.collecting) return;
     forest.collecting=0;
     unsigned count=forest.draw.vertex_count-forest.first;
+#ifdef TA_COMBAT_EFFECTS
+    if(fx_mode){
+        if(fx_append){
+            if(count)forest.counts[forest.batches++]=count;
+            else --forest.materials;
+            fx_append=fx_mode=0;
+            return;
+        }
+        if(count) ++forest.batches;
+        if(!forest.batches && (fx_mode==12 || fx_mode==13 || fx_mode==14)){fx_publish();return;}
+        if(!forest.batches) fx_mode=0;
+        return;
+    }
+#endif
     if (!count) return;
     forest.counts[forest.batches++]=count;
 #ifdef TA_BLEND_GPU
@@ -892,6 +1054,9 @@ int forest_addresses(const uint32_t *c,const uint32_t *z,uint32_t *key) {
 }
 #endif
 static void forest_flush(void) {
+#ifdef TA_COMBAT_EFFECTS
+    if(fx_mode){ fx_publish(); return; }
+#endif
     if (!forest.batches) { screen.mode=0; return; }
     if (screen.mode) {
 #if TA_CHAIN >= 2
@@ -995,6 +1160,13 @@ static void forest_flush(void) {
         double us=forest_submit(&forest.draw,forest.vertices,forest.textures,
             forest.planes[0],forest.planes[1],forest.materials,forest.slots,forest.batches,forest.counts,forest.bias,
 #ifdef TA_BATTLE
+#ifdef TA_COMBAT_EFFECTS
+            battle_kind==18 ? 118u :
+            (battle_kind==10 || battle_kind==11) ? 111u :
+            (battle_kind==3 || battle_kind==8 || battle_kind==13 ||
+             battle_kind==14 || battle_kind==15 || battle_kind==16 || battle_kind==17) ? 100u+battle_kind :
+#endif
+            battle_kind==13 ? 1 :
             battle_kind==9 ? (10u | (particle_factor<<8)) : battle_kind==8 ? 9 :
             (battle_kind==3 || battle_kind==6) ? 8 :
 #endif
@@ -1062,6 +1234,7 @@ static void forest_flip(uint32_t base,uint32_t pitch) {
     forest_flush();
     forest.active=0;
     screen.small=0;
+    openingForest=sawProjective=0;
     ++forest.flips;
     if (!forest.ready || forest.offset!=base || forest.pitch!=pitch) return;
     forest.ready=0;
