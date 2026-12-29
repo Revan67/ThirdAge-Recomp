@@ -39,13 +39,13 @@ if(THIRDAGE_GAMEPLAY_DIR)
     endforeach()
     set(gp "${THIRDAGE_GAMEPLAY_DIR}/gp")
     set(gpu "${THIRDAGE_GAMEPLAY_DIR}/gpu")
-    set(renderer "${CMAKE_CURRENT_SOURCE_DIR}/research/d3d12")
+    set(renderer "${CMAKE_CURRENT_SOURCE_DIR}/src/d3d12")
     list(REMOVE_ITEM RECOMP_GEN_SOURCES "${THIRDAGE_RECOMP_DIR}/gen/recomp_0011.c")
     list(APPEND RECOMP_GEN_SOURCES "${gp}/recomp_0011.c")
     set_source_files_properties("${gp}/recomp_0011.c" PROPERTIES
         INCLUDE_DIRECTORIES "${THIRDAGE_RECOMP_DIR}/gen")
     get_target_property(kernel_sources xbox_kernel SOURCES)
-    foreach(unit nv2a_pb_exec.c nv2a_pb_scan.c kernel_bridge.c kernel_file.c)
+    foreach(unit nv2a_pb_exec.c nv2a_pb_scan.c kernel_bridge.c kernel_file.c xbox_memory_layout.c)
         if(NOT unit IN_LIST kernel_sources)
             message(FATAL_ERROR "Unexpected pinned kernel source list for ${unit}")
         endif()
@@ -53,11 +53,48 @@ if(THIRDAGE_GAMEPLAY_DIR)
     endforeach()
     set_property(TARGET xbox_kernel PROPERTY SOURCES "${kernel_sources}")
     set(gameplay_sources "${gpu}/forest.c" "${gpu}/indexed_scan.c" "${renderer}/bridge.cpp")
-    target_sources(xbox_kernel PRIVATE ${gameplay_sources} "${gp}/kernel_bridge.c" "${gp}/kernel_file.c")
+    # Patch only the private gameplay copies. Preserve the pinned runtime
+    # and the guarded vblank delivery added to the staged bridge.
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    # Replace only the shared gameplay unit. Keep both generated inputs intact.
+    set(camera_input "${shared}/recomp_0010.c")
+    if(NOT camera_input IN_LIST RECOMP_GEN_SOURCES)
+        message(FATAL_ERROR "Expected the shared gameplay camera unit")
+    endif()
+    set(camera_unit "${CMAKE_CURRENT_BINARY_DIR}/camera/recomp_0010.c")
+    set(camera_stage "${CMAKE_CURRENT_SOURCE_DIR}/scripts/prepare_battle_camera.py")
+    add_custom_command(OUTPUT "${camera_unit}"
+        COMMAND "${Python3_EXECUTABLE}" -B "${camera_stage}" "${camera_input}" "${camera_unit}"
+        DEPENDS "${camera_stage}" "${camera_input}" VERBATIM)
+    list(REMOVE_ITEM RECOMP_GEN_SOURCES "${camera_input}")
+    list(APPEND RECOMP_GEN_SOURCES "${camera_unit}")
+    set_source_files_properties("${camera_unit}" PROPERTIES
+        INCLUDE_DIRECTORIES "${THIRDAGE_RECOMP_DIR}/gen")
+    add_executable(test_battle_camera EXCLUDE_FROM_ALL tests/test_battle_camera.c)
+    target_include_directories(test_battle_camera PRIVATE src)
+
+    set(memdir "${CMAKE_CURRENT_BINARY_DIR}/contiguous")
+    set(layout "${XBOXRECOMP_DIR}/src/kernel/xbox_memory_layout.c")
+    set(memstage "${CMAKE_CURRENT_SOURCE_DIR}/scripts/prepare_contiguous.py")
+    set(memsources "${memdir}/xbox_memory_layout.c" "${memdir}/kernel_bridge.c")
+    add_custom_command(OUTPUT ${memsources}
+        COMMAND "${Python3_EXECUTABLE}" -B "${memstage}" "${layout}" "${gp}/kernel_bridge.c" "${memdir}"
+        DEPENDS "${memstage}" "${layout}" "${gp}/kernel_bridge.c" VERBATIM)
+    add_custom_target(stage_contiguous DEPENDS ${memsources})
+    add_dependencies(xbox_kernel stage_contiguous)
+    set_source_files_properties(${memsources} TARGET_DIRECTORY xbox_kernel PROPERTIES
+        GENERATED TRUE INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_sources(xbox_kernel PRIVATE ${gameplay_sources} ${memsources}
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/ta_contiguous.c" "${gp}/kernel_file.c")
     set_source_files_properties(${gameplay_sources} TARGET_DIRECTORY xbox_kernel PROPERTIES
         INCLUDE_DIRECTORIES "${gpu};${renderer};${XBOXRECOMP_DIR}/src/nv2a"
         COMPILE_DEFINITIONS "TA_STEADY=1;TA_CHAIN=3;THIRDAGE_STANDARD_RENDERER=1"
         COMPILE_OPTIONS "/Ob3")
+    add_executable(test_contiguous EXCLUDE_FROM_ALL tests/test_contiguous.c src/ta_contiguous.c)
+    target_include_directories(test_contiguous PRIVATE src
+        "${XBOXRECOMP_DIR}/src" "${XBOXRECOMP_DIR}/src/kernel")
+    target_compile_definitions(test_contiguous PRIVATE _CRT_SECURE_NO_WARNINGS)
+
     # One profile controls the combat macros, so cached individual flags
     # cannot accidentally combine reference and verification behavior.
     set(THIRDAGE_RENDER_PROFILE "Standard" CACHE STRING "Third Age gameplay renderer")
@@ -71,10 +108,6 @@ if(THIRDAGE_GAMEPLAY_DIR)
         message(FATAL_ERROR "Old combat flags found. Reconfigure with scripts/build.ps1 -CombatCandidate -SkipAnalysis.")
     endif()
 
-    # Retained for isolated replay of the earlier camera and cache experiments.
-    option(THIRDAGE_GPU_P8 "Test the D3D12 paletted camera path in isolation" OFF)
-    option(THIRDAGE_GPU_EFFECTS "Test the earlier camera and material path" OFF)
-    option(THIRDAGE_DRAW_VERTEX_CACHE "Test per-draw vertex reuse in isolation" OFF)
     if(NOT profile STREQUAL "STANDARD")
         set_property(SOURCE ${gameplay_sources} TARGET_DIRECTORY xbox_kernel APPEND PROPERTY
             COMPILE_DEFINITIONS TA_COMBAT_EFFECTS=1)
@@ -90,21 +123,41 @@ if(THIRDAGE_GAMEPLAY_DIR)
         endif()
         set_property(SOURCE "${gpu}/forest.c" TARGET_DIRECTORY xbox_kernel APPEND PROPERTY
             COMPILE_DEFINITIONS ${forest_defines})
-    elseif(THIRDAGE_DRAW_VERTEX_CACHE)
-        set_property(SOURCE "${gpu}/forest.c" TARGET_DIRECTORY xbox_kernel APPEND PROPERTY
-            COMPILE_DEFINITIONS TA_DRAW_VERTEX_CACHE=1)
-    endif()
-    if(THIRDAGE_GPU_EFFECTS OR NOT profile STREQUAL "STANDARD")
         set_property(SOURCE ${gameplay_sources} TARGET_DIRECTORY xbox_kernel APPEND PROPERTY
             COMPILE_DEFINITIONS TA_CAMERA_BLEND=1 TA_FOREST_EE=1 TA_EE_MATERIALS=1
                 TA_CAMERA_Z=1 TA_INTEGER_FOG=1 TA_TRANSFER_CACHE=1 TA_REUSE_SLOT=1 TA_JOIN_MATERIALS=1
                 TA_SYNC_CHAINS=1 TA_RESIDENT_CHECK=1)
-    elseif(THIRDAGE_GPU_P8)
-        set_property(SOURCE ${gameplay_sources} TARGET_DIRECTORY xbox_kernel APPEND PROPERTY
-            COMPILE_DEFINITIONS TA_CAMERA_BLEND=1 TA_CAMERA_P8_ONLY=1 TA_SPLIT_UPLOADS=1)
     endif()
     target_compile_features(xbox_kernel PRIVATE cxx_std_17)
     target_link_libraries(xbox_kernel PUBLIC d3d12 d3dcompiler)
+
+    # Compile a separate WARP-only bridge against the same generated rasterizer.
+    # This target has no guest executable, window, or physical adapter fallback.
+    get_source_file_property(depth_test_defines "${gpu}/forest.c"
+        TARGET_DIRECTORY xbox_kernel COMPILE_DEFINITIONS)
+    add_executable(test_depth_only EXCLUDE_FROM_ALL
+        "tests/test_depth_only.c" "${renderer}/bridge.cpp")
+    target_compile_features(test_depth_only PRIVATE cxx_std_17)
+    target_compile_definitions(test_depth_only PRIVATE ${depth_test_defines}
+        TA_TEST_WARP=1 _CRT_SECURE_NO_WARNINGS)
+    target_include_directories(test_depth_only PRIVATE "${gpu}" "${renderer}"
+        "${XBOXRECOMP_DIR}/src" "${XBOXRECOMP_DIR}/src/kernel" "${XBOXRECOMP_DIR}/src/nv2a")
+    target_link_libraries(test_depth_only PRIVATE d3d12 d3dcompiler dxgi)
+
+    add_executable(test_vblank_delivery EXCLUDE_FROM_ALL tests/test_vblank_delivery.c src/vblank_delivery.c)
+    target_include_directories(test_vblank_delivery PRIVATE src)
+    add_executable(test_short_strips EXCLUDE_FROM_ALL tests/test_short_strips.c)
+    add_executable(test_group_material EXCLUDE_FROM_ALL tests/test_group_material.c)
+    foreach(check IN ITEMS test_short_strips test_group_material)
+        target_include_directories(${check} PRIVATE "${renderer}" "${XBOXRECOMP_DIR}/src/kernel")
+        # These two checks use assert even in the Release configuration.
+        target_compile_options(${check} PRIVATE /UNDEBUG)
+    endforeach()
+    enable_testing()
+    foreach(check IN ITEMS test_battle_camera test_contiguous test_depth_only
+                           test_short_strips test_group_material test_vblank_delivery)
+        add_test(NAME ${check} COMMAND ${check})
+    endforeach()
 endif()
 if(THIRDAGE_GP_CHUNK)
     if(NOT THIRDAGE_APU_RESEARCH_SOURCE)

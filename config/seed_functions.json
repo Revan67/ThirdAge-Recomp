@@ -1,90 +1,24 @@
 [
- {
-  "start": "0x00016E60",
-  "note": "Final startup-queue callback observed in xemu and unresolved in the recomp; independent entry after padding, tail-calls 0x001F2FB0 with adjusted context."
- },
- {
-  "start": "0x0007E434",
-  "note": "Observed indirect target; verified internal memmove arm, not an independent function. Shared CFG recovery folds this weak seed into 0x0007E190."
- },
- {
-  "start": "0x000DB620",
-  "note": "Runtime-observed indirect stream-service callback, stored at object +0x78 by 0x000DB7C3. Ghidra confirms an independent entry; the longer title-package trace reached it unresolved."
- },
- {
-  "start": "0x001051E0",
-  "note": "Indirect-call target observed after DirectSound initialization; initializes global state."
- },
- {
-  "start": "0x001B2530",
-  "note": "Original XBE script callback Tutorial.EventRegistered. Verified registration and gameplay recovery in docs/NEW_GAME_TRANSITION.md."
- },
- {
-  "start": "0x001B2870",
-  "note": "Original XBE script callback Tutorial.RegisterEvent. Verified registration and gameplay recovery in docs/NEW_GAME_TRANSITION.md."
- },
- {
-  "start": "0x001B2E20",
-  "note": "Original XBE script callback SSActor.DisableActor. Verified registration and gameplay recovery in docs/NEW_GAME_TRANSITION.md."
- },
- {
-  "start": "0x001B3620",
-  "note": "Original XBE script callback DisplayStatementPopup. Verified registration and gameplay recovery in docs/NEW_GAME_TRANSITION.md."
- },
- {
-  "start": "0x001B38A0",
-  "note": "Original XBE script callback SetChoice. Verified registration and gameplay recovery in docs/NEW_GAME_TRANSITION.md."
- },
- {
-  "start": "0x001B4540",
-  "note": "SubscribeToEvent registered at 0x00209264. Original body and three live tutorial requests verified in docs/NEW_GAME_TRANSITION.md."
- },
- {
-  "start": "0x001B7840",
-  "note": "SwitchToCombatCam registered at 0x00208F72. Original body and live 300/2164/42 delivery verified in docs/NEW_GAME_TRANSITION.md."
- },
- {
-  "start": "0x001B7E70",
-  "note": "GetActiveEncTemplateID registered by the original XBE at 0x00208F30. Verified before first battle in docs/NEW_GAME_TRANSITION.md."
- },
- {
-  "start": "0x00239D20",
-  "note": "Runtime-reached XPP callback; begins with a standard function prologue."
- },
- {
-  "start": "0x0023A727",
-  "note": "Runtime-reached XPP USB/input initialization routine."
- },
- {
-  "start": "0x0023EAC7",
-  "note": "Runtime-unresolved post-configuration controller class callback (controller-mixed-1792291341681518800). Independent entry after ret 8 at 0x23EAC4; returns ret 4 at 0x23EC18 and constructs original XID request 0x4200."
- },
- {
-  "start": "0x000851B6",
-  "note": "Original XBE tail jumps from 0x000858CC and 0x00085902 to the one-pop x87 exit. Entry 0x000851B4 performs an additional pop before this suffix."
- },
- {
-  "start": "0x000810A8",
-  "note": "Original XBE branches from 0x00081098 and 0x000810DB to the shared SEH exit. The pinned lift carries the active frame through the epilogue and ret 16."
- },
- {
-  "start": "0x0023AD51",
-  "note": "SDK 5849 xapilib MU_RemoveDevice. Original XBE matches the 53-byte COFF body outside relocations and returns at 0x0023AD83 with RET 4."
- },
- {
-  "start": "0x0023E062",
-  "note": "SDK 5849 xapilib XID_ProcessGamepadData. Verified 82-byte body ends at 0x0023E0B4 and tail-jumps to XAutoPowerDownResetTimer at 0x0003909C."
- },
- {
-  "start": "0x0023E0B4",
-  "note": "SDK 5849 xapilib XID_ProcessIRRemoteData. Verified 36-byte body ends at 0x0023E0D8 with a tail jump to XAutoPowerDownResetTimer at 0x0003909C."
- },
- {
-  "start": "0x0023E4A8",
-  "note": "SDK 5849 xapilib XID_RemoveDevice. Original XBE matches the 59-byte COFF body outside relocations and returns at 0x0023E4E0 with RET 4."
- },
- {
-  "start": "0x0023FE0A",
-  "note": "SDK 5849 xapilib USBHUB_AddDevice. Original XBE matches the 226-byte COFF body outside relocations and returns at 0x0023FEE9 with RET 4."
- }
+  {"start": "0x00016E60"},
+  {"start": "0x0007E434"},
+  {"start": "0x000DB620"},
+  {"start": "0x001051E0"},
+  {"start": "0x001B2530"},
+  {"start": "0x001B2870"},
+  {"start": "0x001B2E20"},
+  {"start": "0x001B3620"},
+  {"start": "0x001B38A0"},
+  {"start": "0x001B4540"},
+  {"start": "0x001B7840"},
+  {"start": "0x001B7E70"},
+  {"start": "0x00239D20"},
+  {"start": "0x0023A727"},
+  {"start": "0x0023EAC7"},
+  {"start": "0x000851B6"},
+  {"start": "0x000810A8"},
+  {"start": "0x0023AD51"},
+  {"start": "0x0023E062"},
+  {"start": "0x0023E0B4"},
+  {"start": "0x0023E4A8"},
+  {"start": "0x0023FE0A"}
 ]

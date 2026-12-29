@@ -51,3 +51,27 @@ third_age_recomp.exe
 *.user
 CMakeUserPresets.json
 
+# Private workspace material. Only the public guides below belong in docs.
+/AGENTS.md
+/research/
+/docs/*
+!/docs/README.md
+!/docs/STATUS.md
+!/docs/TESTING.md
+!/docs/CONTROLLER_BRINGUP.md
+!/docs/GAMEPLAY_COVERAGE.md
+!/docs/PLAYABILITY_ROADMAP.md
+!/docs/LICENSING.md
+/src/audio_gain_node.h
+/tests/audio_resource/test_effect_state.c
+/tests/audio_resource/test_gain.c
+/tests/audio_resource/test_joined.c
+*.dmp
+*.xsv
+*.xbx
+/saves/
+/src/audio_command_load.h
+/settings.json
+/.thirdage-update-*/
+/thirdage-release.json
+/ThirdAgeLauncher.exe

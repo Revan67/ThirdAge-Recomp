@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Vendor = Join-Path $RepoRoot 'vendor\xboxrecomp'
-$Patch = Join-Path $RepoRoot 'research\xboxrecomp-flag-joins.patch'
+$Patch = Join-Path $RepoRoot 'scripts\xboxrecomp-flag-joins.patch'
 $Work = Join-Path $RepoRoot 'build\repro'
 if ($PSBoundParameters.ContainsKey('Collector') -and !$CombatCandidate) {
     throw '-Collector requires -CombatCandidate.'
@@ -120,9 +120,9 @@ if ($SkipAnalysis) {
         Set-Content -LiteralPath $Stamp -Value $identity -Encoding ASCII
     }
 }
-Invoke-Step 'Prepare guarded GP service' $Python (@('-B', "$RepoRoot\research\prepare_clean_audio.py") + $ProfileArgs)
-Invoke-Step 'Prepare D3D12 gameplay renderer' $Python (@('-B', "$RepoRoot\research\d3d12\build_live.py", '--standard') + $ProfileArgs)
-$configure = @("-DTHIRDAGE_GAMEPLAY_DIR:PATH=$Work","-DTHIRDAGE_GP_CHUNK:FILEPATH=$Work\gp\recomp_0013.c",
+Invoke-Step 'Prepare guarded GP service' $Python (@('-B', "$RepoRoot\scripts\prepare_clean_audio.py") + $ProfileArgs)
+Invoke-Step 'Prepare D3D12 gameplay renderer' $Python (@('-B', "$RepoRoot\scripts\prepare_renderer.py") + $ProfileArgs)
+$configure = @("-DPython3_EXECUTABLE:FILEPATH=$Python","-DTHIRDAGE_GAMEPLAY_DIR:PATH=$Work","-DTHIRDAGE_GP_CHUNK:FILEPATH=$Work\gp\recomp_0013.c",
                "-DTHIRDAGE_APU_RESEARCH_SOURCE:FILEPATH=$ToolsDir\src\apu\thirdage_gp_service.c",'-S',$RepoRoot,'-B',$BuildDir,'-A','x64',"-DXBOXRECOMP_DIR:PATH=$ToolsDir","-DTHIRDAGE_RECOMP_DIR:PATH=$Recomp")
 # Retire the old independent combat cache switches on incremental builds.
 $profileName = if ($CombatCandidate) { $Collector } else { 'Standard' }
