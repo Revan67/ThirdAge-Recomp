@@ -1,0 +1,83 @@
+--- a/tools/recomp/lifter.py
++++ b/tools/recomp/lifter.py
+@@ -3109,23 +3109,18 @@
+             if nops >= 2:
+                 return [_sse_write(ops[0], f"1.0f / {_sse_read(ops[1])}") + " /* rcpss */"]
+ 
+-        # ── Packed sqrt / reciprocal / rsqrt ──
+-        # The SSE model here tracks only the low lane as a single float, so
+-        # these compute the low lane like their scalar ...ss forms rather than
+-        # all four. That is the same low-lane approximation the packed
+-        # arithmetic ops (addps/mulps) already use -- but computing the low lane
+-        # is strictly better than the TODO no-op these used to hit, which left
+-        # the destination stale and fed garbage into vector normalisation.
+-        # rsqrtps/sqrtps are the workhorse of 3D vector normalize; some titles
+-        # use them heavily, which is why this surfaced on those binaries.
++        # Packed RSQRTPS replaces the entire register, including in-place
++        # normalization. Read the source once before overwriting the destination.
++        if m == "rsqrtps" and nops == 2 and _is_xmm(ops[0]):
++            src = _packed_read(ops[1])
++            if src is not None:
++                return [_packed_write(ops[0], f"XMM_RSQRT({src})") + " /* rsqrtps */"]
++
++        # SQRTPS and RCPPS still have only the low-lane approximation.
+         if m == "sqrtps":
+             if nops >= 2:
+                 return [_sse_write(ops[0], f"sqrtf({_sse_read(ops[1])})")
+                         + " /* sqrtps (low lane; 4-lane model TODO) */"]
+-        if m == "rsqrtps":
+-            if nops >= 2:
+-                return [_sse_write(ops[0], f"1.0f / sqrtf({_sse_read(ops[1])})")
+-                        + " /* rsqrtps (low lane; 4-lane model TODO) */"]
+         if m == "rcpps":
+             if nops >= 2:
+                 return [_sse_write(ops[0], f"1.0f / {_sse_read(ops[1])}")
+--- a/templates/runtime/recomp_types.h
++++ b/templates/runtime/recomp_types.h
+@@ -493,6 +493,17 @@
+         for (i = 0; i < 4; ++i) { (void)a; (void)b; r.f[i] = (expr); }    \
+         return r;                                                         \
+     }
++
++static inline RecompXmm XMM_RSQRT(RecompXmm a) {
++    RecompXmm r;
++#if defined(_M_IX86) || defined(_M_X64) || defined(__SSE__)
++    _mm_storeu_ps(r.f, _mm_rsqrt_ps(_mm_loadu_ps(a.f)));
++#else
++    /* Portable numerical approximation, not an SSE precision guarantee. */
++    for (int i = 0; i < 4; ++i) r.f[i] = 1.0f / sqrtf(a.f[i]);
++#endif
++    return r;
++}
+ 
+ RECOMP_XMM_LANEWISE(XMM_ADD, a.f[i] + b.f[i])
+ RECOMP_XMM_LANEWISE(XMM_SUB, a.f[i] - b.f[i])
+--- a/tools/recomp/test_lifter_sse.py
++++ b/tools/recomp/test_lifter_sse.py
+@@ -70,6 +70,26 @@
+                           [_xmm("xmm0"), _xmm("xmm1")])),
+                 ["xmm0 = %s(xmm0, xmm1); /* %s */" % (helper, mnemonic)],
+             )
++
++    def test_rsqrtps_replaces_all_lanes_from_one_source(self):
++        for op, text, expr in (
++            (_xmm("xmm2"), "xmm2", "xmm2"),
++            (_xmm("xmm3"), "xmm3", "xmm3"),
++            (_mem("eax"), "xmmword ptr [eax]", "XMM_MEM(eax)"),
++        ):
++            with self.subTest(src=text):
++                self.assertEqual(
++                    Lifter().lift_instruction(
++                        _insn("rsqrtps", "xmm2, " + text, [_xmm("xmm2"), op])),
++                    [f"xmm2 = XMM_RSQRT({expr}); /* rsqrtps */"],
++                )
++
++    def test_rsqrtss_stays_scalar(self):
++        self.assertEqual(
++            Lifter().lift_instruction(
++                _insn("rsqrtss", "xmm2, xmm3", [_xmm("xmm2"), _xmm("xmm3")])),
++            ["xmm2.f[0] = 1.0f / sqrtf(xmm3.f[0]); /* rsqrtss */"],
++        )
+ 
+     def test_packed_arithmetic_against_memory(self):
+         self.assertEqual(

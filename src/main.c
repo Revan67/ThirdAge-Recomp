@@ -295,9 +295,12 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
 
 /* ── WinMain ───────────────────────────────────────────────── */
 
+#include "game_log.h"
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                    LPSTR lpCmdLine, int nCmdShow)
 {
+    ta_game_log_start();
     void *xbe_data = NULL;
     size_t xbe_size = 0;
 
@@ -346,7 +349,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
             _putenv_s("THIRDAGE_GP_COMMAND_EXEC", "1");
             _putenv_s("THIRDAGE_GP_COMMAND_PUBLISH", "1");
             _putenv_s("THIRDAGE_GP_LIVE_UPDATE", "1");
-            _putenv_s("THIRDAGE_GP_LIVE_UPDATES", "3");
         }
     }
 #endif

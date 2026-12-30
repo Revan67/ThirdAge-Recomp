@@ -94,8 +94,19 @@ static long long outside;
 extern "C" void forest_scan(int entering) {
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
-    if(!entering) scan_exit=t;
-    else if(scan_exit.QuadPart) outside+=t.QuadPart-scan_exit.QuadPart;
+    // Separate time between command buffers from work inside the renderer.
+    // Reuse the existing counters and log only unusually long intervals.
+    static LARGE_INTEGER begin, hz;
+    if(!hz.QuadPart) QueryPerformanceFrequency(&hz);
+    const auto previous=entering ? scan_exit.QuadPart : begin.QuadPart;
+    const auto ticks=t.QuadPart-previous;
+    if(entering) {
+        begin=t;
+        if(previous) outside+=ticks;
+    } else scan_exit=t;
+    if(previous && hz.QuadPart && ticks>=hz.QuadPart/5)
+        fprintf(stderr,"[pacing] tick=%llu %s_ms=%.1f\n",GetTickCount64(),
+                entering ? "between_buffers" : "process_buffer",ticks*1000.0/hz.QuadPart);
 }
 extern "C" void forest_pacing(unsigned sample,unsigned flip) {
     static LARGE_INTEGER times[180],hz;

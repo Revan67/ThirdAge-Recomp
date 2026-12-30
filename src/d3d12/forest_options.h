@@ -10,6 +10,7 @@ typedef struct {
 
 #ifdef __cplusplus
 #include <string>
+#include <cstring>
 namespace {
 const char* snapshot(const char* name, std::string& storage) {
     const char* value = getenv(name);
@@ -21,7 +22,11 @@ std::string optionStorage[6];
 }
 extern "C" {
 extern const ForestOptions forestOptions = {
+#ifdef THIRDAGE_STANDARD_RENDERER
+    0, // Never bypass the gameplay defaults via a diagnostic environment variable.
+#else
     getenv("TA_UNCACHED_OPTIONS") != nullptr,
+#endif
     getenv("TA_SCREEN_OFF") == nullptr,
     getenv("TA_DOWNSAMPLE_OFF") == nullptr,
     getenv("TA_DXT5_OFF") == nullptr,
@@ -29,7 +34,10 @@ extern const ForestOptions forestOptions = {
 #ifdef THIRDAGE_STANDARD_RENDERER
     // This snapshot runs before WinMain. No private pairing or frame dumps.
     nullptr,
-    getenv("THIRDAGE_SOFTWARE_RENDERER") ? nullptr : "1",
+    []() -> const char* {
+        const char* analysis = getenv("THIRDAGE_SOFTWARE_RENDERER");
+        return analysis && std::strcmp(analysis, "1") == 0 ? nullptr : "1";
+    }(),
     getenv("RECOMP_NV2A_BC1_FILTER") ? snapshot("RECOMP_NV2A_BC1_FILTER", optionStorage[3]) : "1",
 #else
     snapshot("TA_PAIR", optionStorage[1]),

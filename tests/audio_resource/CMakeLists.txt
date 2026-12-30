@@ -12,3 +12,8 @@ add_test(NAME save_flush_test COMMAND save_flush_test)
 add_executable(audio_gp_writer_guard_test test_gp_writer_guard.c)
 target_include_directories(audio_gp_writer_guard_test PRIVATE ../../src)
 add_test(NAME audio_gp_writer_guard_test COMMAND audio_gp_writer_guard_test)
+
+add_executable(audio_gp_live_progress_test test_gp_live_progress.c)
+target_compile_features(audio_gp_live_progress_test PRIVATE c_std_11)
+target_include_directories(audio_gp_live_progress_test PRIVATE ../../src ../../vendor/xboxrecomp/src/apu/dsp)
+add_test(NAME audio_gp_live_progress_test COMMAND audio_gp_live_progress_test)

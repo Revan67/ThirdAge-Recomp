@@ -75,3 +75,22 @@ CMakeUserPresets.json
 /.thirdage-update-*/
 /thirdage-release.json
 /ThirdAgeLauncher.exe
+
+# The launcher used to be an ignored local prototype. Publish source only.
+!/launcher/
+/launcher/**
+!/launcher/**/
+!/launcher/**/*.cs
+!/launcher/**/*.csproj
+!/launcher/**/*.xaml
+!/launcher/**/*.py
+!/launcher/**/*.c
+!/launcher/**/*.md
+!/launcher/release-files.json
+/launcher/**/bin/
+/launcher/**/obj/
+/launcher/**/test-output/
+/launcher/**/__pycache__/
+/launcher/Artwork/
+/launcher/Validation/README.md
+/logs/

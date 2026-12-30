@@ -28,9 +28,10 @@ extern "C" int forest_menu(MenuMode mode, const PgraphProjectiveVertex* v, unsig
         // Only material slot zero is used. An image upload replaces that
         // slot in full, and its byte length differs from all BC textures.
         static FogPass pass(ctx);
-        if(mode==MENU_ADD || mode==MENU_DIFFUSE) {
+        if(mode==MENU_ADD || mode==MENU_GLOW || mode==MENU_DIFFUSE) {
             pass.run(ctx,v,{count},nullptr,0,nullptr,nullptr,color,nullptr,
-                     mode==MENU_ADD?9:6,0,nullptr,nullptr,texture);
+                     mode==MENU_DIFFUSE?6:9,mode==MENU_GLOW?FogPass::menuGlow:0,
+                     nullptr,nullptr,texture);
         } else {
             const bool particles=mode==MENU_PARTICLES;
             const UINT slot=0;

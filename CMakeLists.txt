@@ -11,6 +11,10 @@ add_compile_definitions(
     NOMINMAX
 )
 
+if(NOT THIRDAGE_GAMEPLAY_DIR OR NOT THIRDAGE_GP_CHUNK OR NOT THIRDAGE_APU_RESEARCH_SOURCE)
+    message(FATAL_ERROR "Run scripts/build.ps1 to stage the patched XboxRecomp runtime and game sources.")
+endif()
+
 # scripts/build.ps1 supplies a private, patched copy of the pinned tools.
 set(XBOXRECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/xboxrecomp" CACHE PATH
     "Path to the xboxrecomp toolkit root directory")
@@ -95,39 +99,17 @@ if(THIRDAGE_GAMEPLAY_DIR)
         "${XBOXRECOMP_DIR}/src" "${XBOXRECOMP_DIR}/src/kernel")
     target_compile_definitions(test_contiguous PRIVATE _CRT_SECURE_NO_WARNINGS)
 
-    # One profile controls the combat macros, so cached individual flags
-    # cannot accidentally combine reference and verification behavior.
-    set(THIRDAGE_RENDER_PROFILE "Standard" CACHE STRING "Third Age gameplay renderer")
-    set(profiles STANDARD REFERENCE GEOMETRY VERIFY COMBINED)
-    set_property(CACHE THIRDAGE_RENDER_PROFILE PROPERTY STRINGS Standard Reference Geometry Verify Combined)
-    string(TOUPPER "${THIRDAGE_RENDER_PROFILE}" profile)
-    if(NOT profile IN_LIST profiles)
-        message(FATAL_ERROR "Unknown THIRDAGE_RENDER_PROFILE: ${THIRDAGE_RENDER_PROFILE}")
+    # Both the local game and portable player use the full Combined path.
+    set(THIRDAGE_RENDER_PROFILE "Combined" CACHE STRING "Third Age gameplay renderer")
+    if(NOT THIRDAGE_RENDER_PROFILE STREQUAL "Combined")
+        message(FATAL_ERROR "Obsolete gameplay profile. Reconfigure with scripts/build.ps1 -SkipAnalysis.")
     endif()
-    if(THIRDAGE_COMBAT_EFFECTS OR THIRDAGE_COMBAT_STRIPS OR THIRDAGE_COMBAT_REUSE OR THIRDAGE_COMBAT_VALIDATE)
-        message(FATAL_ERROR "Old combat flags found. Reconfigure with scripts/build.ps1 -CombatCandidate -SkipAnalysis.")
-    endif()
-
-    if(NOT profile STREQUAL "STANDARD")
-        set_property(SOURCE ${gameplay_sources} TARGET_DIRECTORY xbox_kernel APPEND PROPERTY
-            COMPILE_DEFINITIONS TA_COMBAT_EFFECTS=1)
-        set(forest_defines TA_DRAW_VERTEX_CACHE=1)
-        if(NOT profile STREQUAL "REFERENCE")
-            list(APPEND forest_defines TA_COMBAT_STRIPS=1)
-        endif()
-        if(profile STREQUAL "COMBINED" OR profile STREQUAL "VERIFY")
-            list(APPEND forest_defines TA_BATCH_LOCAL=1)
-        endif()
-        if(profile STREQUAL "VERIFY")
-            list(APPEND forest_defines TA_COMBAT_VALIDATE=1)
-        endif()
-        set_property(SOURCE "${gpu}/forest.c" TARGET_DIRECTORY xbox_kernel APPEND PROPERTY
-            COMPILE_DEFINITIONS ${forest_defines})
-        set_property(SOURCE ${gameplay_sources} TARGET_DIRECTORY xbox_kernel APPEND PROPERTY
-            COMPILE_DEFINITIONS TA_CAMERA_BLEND=1 TA_FOREST_EE=1 TA_EE_MATERIALS=1
-                TA_CAMERA_Z=1 TA_INTEGER_FOG=1 TA_TRANSFER_CACHE=1 TA_REUSE_SLOT=1 TA_JOIN_MATERIALS=1
-                TA_SYNC_CHAINS=1 TA_RESIDENT_CHECK=1)
-    endif()
+    set_property(SOURCE "${gpu}/forest.c" TARGET_DIRECTORY xbox_kernel APPEND PROPERTY
+        COMPILE_DEFINITIONS TA_DRAW_VERTEX_CACHE=1 TA_COMBAT_STRIPS=1 TA_BATCH_LOCAL=1)
+    set_property(SOURCE ${gameplay_sources} TARGET_DIRECTORY xbox_kernel APPEND PROPERTY
+        COMPILE_DEFINITIONS TA_COMBAT_EFFECTS=1 TA_CAMERA_BLEND=1 TA_FOREST_EE=1 TA_EE_MATERIALS=1
+            TA_CAMERA_Z=1 TA_INTEGER_FOG=1 TA_TRANSFER_CACHE=1 TA_REUSE_SLOT=1 TA_JOIN_MATERIALS=1
+            TA_SYNC_CHAINS=1 TA_RESIDENT_CHECK=1)
     target_compile_features(xbox_kernel PRIVATE cxx_std_17)
     target_link_libraries(xbox_kernel PUBLIC d3d12 d3dcompiler)
 
@@ -137,12 +119,15 @@ if(THIRDAGE_GAMEPLAY_DIR)
         TARGET_DIRECTORY xbox_kernel COMPILE_DEFINITIONS)
     add_executable(test_depth_only EXCLUDE_FROM_ALL
         "tests/test_depth_only.c" "${renderer}/bridge.cpp")
-    target_compile_features(test_depth_only PRIVATE cxx_std_17)
-    target_compile_definitions(test_depth_only PRIVATE ${depth_test_defines}
-        TA_TEST_WARP=1 _CRT_SECURE_NO_WARNINGS)
-    target_include_directories(test_depth_only PRIVATE "${gpu}" "${renderer}"
-        "${XBOXRECOMP_DIR}/src" "${XBOXRECOMP_DIR}/src/kernel" "${XBOXRECOMP_DIR}/src/nv2a")
-    target_link_libraries(test_depth_only PRIVATE d3d12 d3dcompiler dxgi)
+    add_executable(test_projective_bounds EXCLUDE_FROM_ALL tests/test_projective_bounds.cpp)
+    foreach(check IN ITEMS test_depth_only test_projective_bounds)
+        target_compile_features(${check} PRIVATE cxx_std_17)
+        target_compile_definitions(${check} PRIVATE ${depth_test_defines}
+            TA_TEST_WARP=1 _CRT_SECURE_NO_WARNINGS)
+        target_include_directories(${check} PRIVATE "${gpu}" "${renderer}"
+            "${XBOXRECOMP_DIR}/src" "${XBOXRECOMP_DIR}/src/kernel" "${XBOXRECOMP_DIR}/src/nv2a")
+        target_link_libraries(${check} PRIVATE d3d12 d3dcompiler dxgi)
+    endforeach()
 
     add_executable(test_vblank_delivery EXCLUDE_FROM_ALL tests/test_vblank_delivery.c src/vblank_delivery.c)
     target_include_directories(test_vblank_delivery PRIVATE src)
@@ -154,10 +139,12 @@ if(THIRDAGE_GAMEPLAY_DIR)
         target_compile_options(${check} PRIVATE /UNDEBUG)
     endforeach()
     enable_testing()
-    foreach(check IN ITEMS test_battle_camera test_contiguous test_depth_only
+    foreach(check IN ITEMS test_battle_camera test_contiguous test_depth_only test_projective_bounds
                            test_short_strips test_group_material test_vblank_delivery)
         add_test(NAME ${check} COMMAND ${check})
     endforeach()
+    add_test(NAME test_projective_packed COMMAND test_projective_bounds)
+    set_tests_properties(test_projective_packed PROPERTIES ENVIRONMENT "TA_PAIR=1")
 endif()
 if(THIRDAGE_GP_CHUNK)
     if(NOT THIRDAGE_APU_RESEARCH_SOURCE)

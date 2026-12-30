@@ -4,11 +4,16 @@ The intro is stable enough to bring in testers. Keep it as a quick regression ch
 
 ## Active gate — Eregion progression and persistence
 
-1. Play on a clean [Combined build](../BUILD.md#first-build) with physical XInput. Check both sticks, navigation around bends and camera visibility.
-2. Complete a fight beyond the opening, collect rewards and regain control in exploration. Try basic Attack and Guardian Strike as finishing blows.
-3. Save to a new slot in isolated storage. Exit fully, restart, reload and compare location, party, inventory and progression. Continue to the next transition.
+1. Use the launcher or a fresh [developer build](../BUILD.md#first-build) with physical XInput. Record the version and check both sticks, navigation around bends and camera visibility.
+2. Play through the one-, two- and three-Orc fights on the same build. Try basic Attack and Guardian Strike as finishing blows. Check both reward screens and the return to exploration.
+3. Visit the Elven Outpost save point. Open and close the party menu, save to a new slot in isolated storage and enter the Waystation in the same session. Check the cutscene, quest prompts and return of control.
+4. After saving finishes, exit fully, restart and reload that slot. Compare location, party, inventory and progression. Continue to the next transition.
 
-An existing Elven Outpost save covers loading only. Track new-slot persistence separately. Prioritize issues that block progress, obscure a prompt or put saves at risk.
+The earlier Waystation run demonstrated a slot write. The v0.2.12 offline upgrade preserved existing save files. Neither check established that a newly written slot restores the same state after a restart. Prioritize issues that block progress, obscure a prompt or put saves at risk.
+
+## Performance and sound
+
+Repeat the [v0.2.12 checks](STATUS.md) on a first launch and again on a repeat run. Separate a one-off pause at impact or victory from persistently slow reward menus. Include the storage type, last move, party member and time of the pause. In a separate low-volume pass, check speech near water and after combat. Muted replays leave the mix untested.
 
 ## Follow-up — guest memory capacity
 

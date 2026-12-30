@@ -322,13 +322,12 @@ static void forest_vertex_barrier(void) {
 #include "color_only.h"
 #endif
 #ifdef THIRDAGE_STANDARD_RENDERER
-// Loading Elven Outpost directly skips the horse landmark. Match the
-// first terrain strip, then let the ordinary material and surface checks
-// decide which draws can be submitted. Keep benchmark counters independent.
+// Recognize the captured outpost terrain strip independently of the
+// opening horse. A direct load skips it and New Game sets forest.sample.
 static int outpost_terrain(int projective, const Texture *t)
 {
-    if (projective!=1 || s_gpu.transform_mode!=4 || s_gpu.inline_active ||
-        s_gpu.prim!=NV_PRIM_TRIANGLE_STRIP || s_gpu.idx_count!=942 ||
+    if (s_gpu.idx_count!=942 || projective!=1 || s_gpu.transform_mode!=4 ||
+        s_gpu.inline_active || s_gpu.prim!=NV_PRIM_TRIANGLE_STRIP ||
         !t->valid || t->format_word!=0x08810c29 || t->filter!=0x02062000 ||
         t->control!=0x4003ffc0 || t->width!=256 || t->height!=256 ||
         t->addr_u!=1 || t->addr_v!=1 || s_gpu.sample_mask!=1 ||
@@ -352,7 +351,12 @@ static int outpost_terrain(int projective, const Texture *t)
     uint64_t signature=UINT64_C(14695981039346656037);
     for (unsigned i=0;i<s_gpu.idx_count;i++)
         signature=(signature^s_gpu.idx[i])*UINT64_C(1099511628211);
+#if defined(TA_TEST_WARP) && defined(TA_TEST_OUTPOST_SIGNATURE)
+    // Exercise the full matcher with a synthetic strip in the standalone test.
+    return signature==TA_TEST_OUTPOST_SIGNATURE;
+#else
     return signature==UINT64_C(0xd0b407817a3f8a03);
+#endif
 }
 #endif
 
@@ -398,12 +402,15 @@ static void forest_begin(int projective, uint8_t *zeta) {
             signature=(signature^s_gpu.idx[i])*UINT64_C(1099511628211);
         openingForest=signature==UINT64_C(0x4d6366cf7d8aa54d);
     }
+    int enteringOutpost=0;
 #ifdef THIRDAGE_STANDARD_RENDERER
-    if (!forest.sample && !sawProjective && !forest.paired && !FOREST_OPTION(TA_PAIR))
-        forest.outpost=outpost_terrain(projective,t);
+    // Earlier draws in this flip may belong to another pass. A miss must
+    // neither rule out a later match nor clear a previous one.
+    if (!forest.outpost && !forest.paired && !FOREST_OPTION(TA_PAIR))
+        enteringOutpost=outpost_terrain(projective,t);
 #endif
     sawProjective=1;
-    const int sceneKnown=forest.sample || forest.outpost || openingForest;
+    const int sceneKnown=forest.sample || forest.outpost || enteringOutpost || openingForest;
     unsigned levels=(t->format_word>>16)&15;
     // The software path point samples DXT3 even with a linear BC1 filter word.
     unsigned blend=0;
@@ -416,7 +423,7 @@ static void forest_begin(int projective, uint8_t *zeta) {
     if (overlay) { blend=2; levels=1; } // Original BC2 sampler uses level zero.
 #endif
     int extra=0, additiveDepth=0, attack=0, bcParticle=0;
-    int clampedMist=0;
+    int clampedMist=0, combatBurst=0, rewardClamp=0;
 #ifdef TA_BATTLE
     additiveDepth=sceneKnown && !forest.horse && !forest.paired &&
         t->format_word==0x05510e29 && (t->filter==0x02062000
@@ -428,16 +435,19 @@ static void forest_begin(int projective, uint8_t *zeta) {
         s_gpu.blend_enable && s_gpu.blend_dfactor==1 && !s_gpu.depth_write &&
         !s_gpu.alpha_enabled && !s_gpu.depth_clamp;
 #ifdef TA_COMBAT_EFFECTS
-    // Single-level BC2 uses point sampling even with this LOD bias.
-    // The glow wraps, the larger mist texture clamps on both axes.
-    if (forest.outpost && !forest.horse && projective==2 && s_gpu.prim==NV_PRIM_QUADS &&
-        t->color==0xe && t->filter==0x02063f4b && t->control==0x4003ffc0 &&
+    // The 32-square glow appears in exploration and at battle entry.
+    // The scalar BC2 sampler always reads level zero. Only ignore the low
+    // bias bits on that wrapped texture. Keep the clamped mist exact.
+    if (sceneKnown && !forest.horse && !forest.paired && projective==2 && s_gpu.prim==NV_PRIM_QUADS &&
+        t->color==0xe && t->control==0x4003ffc0 &&
         t->height==size && !s_gpu.depth_clamp && !s_gpu.depth_write &&
         !s_gpu.alpha_enabled && s_gpu.depth_func==0x206 && s_gpu.blend_enable &&
         s_gpu.blend_dfactor==NV097_BLEND_ONE) {
-        clampedMist=t->format_word==0x07710e29 && size==128 && t->addr_u==3 && t->addr_v==3;
-        additiveDepth=clampedMist || (t->format_word==0x05510e29 && size==32 &&
-                                     t->addr_u==1 && t->addr_v==1);
+        clampedMist=forest.outpost && t->format_word==0x07710e29 && size==128 && t->addr_u==3 && t->addr_v==3 &&
+                    t->filter==0x02063f4b;
+        const int wrappedGlow=t->format_word==0x05510e29 && size==32 && t->addr_u==1 && t->addr_v==1 &&
+                              (t->filter&0xfffff000u)==0x02063000u;
+        if (clampedMist || wrappedGlow) additiveDepth=1;
     }
 #endif
     if (additiveDepth) { extra=3; blend=2; }
@@ -473,6 +483,19 @@ static void forest_begin(int projective, uint8_t *zeta) {
     if (attack) {
         additiveDepth=s_gpu.blend_dfactor==NV097_BLEND_ONE;
         extra=additiveDepth ? 6 : 7;
+#ifdef TA_COMBAT_EFFECTS
+        // The inline combat burst sets REVERSE_SUBTRACT. For SRC_ALPHA/ONE
+        // blend_argb still does a saturating add. Preserve that result in
+        // the ordered BC2 compute pass, with ALWAYS on this material.
+        // Only LOD bias changes across the burst. BC2 reads level zero.
+        combatBurst=additiveDepth && s_gpu.blend_equation==0x800b &&
+            s_gpu.blend_sfactor==NV097_BLEND_SRC_ALPHA && !s_gpu.stencil_enabled &&
+            projective==2 && s_gpu.transform_mode==6 && s_gpu.inline_active &&
+            s_gpu.prim==NV_PRIM_QUADS && s_gpu.idx_count==128 &&
+            t->format_word==0x06610e29 && size==64 && t->addr_u==1 &&
+            t->control==0x4003ffc0 && (t->filter&0xfffff000u)==0x02063000u;
+        if (combatBurst) extra=3;
+#endif
 #ifdef TA_SYNC_CHAINS
         // This exact read-only BC2 draw sits between GEQUAL particle
         // groups. Carry ALWAYS on the material, not on the entire batch.
@@ -481,16 +504,42 @@ static void forest_begin(int projective, uint8_t *zeta) {
 #endif
         blend=2;
     }
+#ifdef TA_COMBAT_EFFECTS
+    // Two rectangular BC2 layers in the outpost level-up animation share
+    // ordered additive blending. The tall one ignores Z, the short one
+    // tests GEQUAL. Carry the test and the address mode on each material.
+    if (forest.outpost && !forest.horse && !forest.ready && !forest.paired &&
+        projective==2 && s_gpu.transform_mode==6 && s_gpu.inline_active &&
+        s_gpu.prim==NV_PRIM_QUADS && !s_gpu.stencil_enabled && !s_gpu.depth_clamp &&
+        !s_gpu.depth_write && !s_gpu.alpha_enabled && s_gpu.blend_enable &&
+        s_gpu.blend_dfactor==NV097_BLEND_ONE && t->color==0xe &&
+        t->filter==0x02063f3c && t->control==0x4003ffc0) {
+        rewardClamp=s_gpu.depth_func==0x206 && (s_gpu.idx_count==112 || s_gpu.idx_count==144) &&
+            t->format_word==0x05610e29 && size==64 && t->height==32 && t->addr_u==3 && t->addr_v==3;
+        const int rewardWrap=s_gpu.depth_func==0x207 &&
+            (s_gpu.idx_count==8 || s_gpu.idx_count==16 || s_gpu.idx_count==24) &&
+            t->format_word==0x08710e29 && size==128 && t->height==256 && t->addr_u==1 && t->addr_v==1;
+        if (rewardClamp || rewardWrap) {
+            attack=rewardWrap;
+            extra=3; blend=2; additiveDepth=1;
+        }
+    }
+#endif
     if (sceneKnown && !forest.horse && !forest.paired &&
         t->format_word==0x08840c29 && (t->filter==0x02062000 ||
             (forest.outpost && projective==2 && t->filter==0x02063f09 && t->control==0x4003ffc0)) &&
         size==256 && t->height==256 && !s_gpu.blend_enable && !s_gpu.depth_clamp)
         extra=1;
-    // The camera approaching the doors exposes four-level rectangular
-    // BC1 textures. Use the actual height for both the upload and mip spans.
-    if (forest.outpost && !forest.horse && projective==1 && t->height==64 &&
-        ((size==256 && t->format_word==0x06840c29) ||
-         (size==128 && t->format_word==0x06740c29)) &&
+    // Four-level BC1 in the forest behind rewards and near the doors.
+    // Opaque 64-square and 512x256 strips otherwise split the adjacent GPU
+    // batches at each software draw. Retain the usual alpha and depth guards.
+    const int rewardTerrain=!s_gpu.blend_enable && !forest.paired && !forest.ready &&
+        ((size==64 && t->height==64 && t->format_word==0x06640c29) ||
+         (size==512 && t->height==256 && t->format_word==0x08940c29));
+    if (forest.outpost && !forest.horse && projective==1 &&
+        (rewardTerrain || (t->height==64 &&
+            ((size==256 && t->format_word==0x06840c29) ||
+             (size==128 && t->format_word==0x06740c29)))) &&
         t->filter==0x02062000 && t->control==0x4003ffc0 && !s_gpu.depth_clamp &&
         s_gpu.depth_write && !s_gpu.stencil_enabled && FOREST_OPTION(RECOMP_NV2A_BC1_FILTER)) {
         extra=s_gpu.blend_enable ? 4 : 1;
@@ -627,7 +676,7 @@ static void forest_begin(int projective, uint8_t *zeta) {
 #endif
         if (!blend || (extra!=18 && bcParticle!=9 && bcParticle!=17 && s_gpu.blend_sfactor!=NV097_BLEND_SRC_ALPHA) ||
             (extra!=18 && !additiveDepth && s_gpu.blend_dfactor!=NV097_BLEND_ONE_MINUS_SRC_ALPHA) ||
-            s_gpu.blend_equation!=NV097_BLEND_FUNC_ADD) {
+            (s_gpu.blend_equation!=NV097_BLEND_FUNC_ADD && !combatBurst)) {
             if (forest.batches && (forest.zeta!=zeta || forest.offset!=dma_resolve(s_gpu.color_offset) ||
                 s_gpu.pitch!=2560 || s_gpu.zeta_pitch!=2560)) forest_flush();
             return;
@@ -674,12 +723,18 @@ static void forest_begin(int projective, uint8_t *zeta) {
         !nv2a_rc_is_double_modulate(&s_gpu.combiner) || !t->valid || (blend!=2 && !bc3 && t->color!=0x0c) ||
 #endif
         (!mip && !bc3 && levels!=1) || (t->format_word&0xf4)!=0x20 ||
-        (!attack && !clampedMist && extra!=15 && (t->addr_u!=1 || t->addr_v!=1)) ||
+        (!attack && !clampedMist && !rewardClamp && extra!=15 && (t->addr_u!=1 || t->addr_v!=1)) ||
         offset>=available || available-offset<bytes ||
         (s_gpu.depth_range_written&1 && s_gpu.depth_min!=0) ||
         (s_gpu.depth_range_written&2 && s_gpu.depth_max!=16777215.0f) ||
         s_gpu.pitch!=2560 || s_gpu.zeta_pitch!=2560 ||
         !surface_begin_batch((uint8_t*)xbox_GetMemoryOffset())) { forest_flush(); return; }
+    // Only admit the outpost materials after the terrain draw passes the
+    // normal surface and texture bounds checks. Publish its prefix first.
+    if (enteringOutpost) {
+        if (forest.batches) forest_flush();
+        forest.outpost=1;
+    }
     unsigned linear=!bc3 && (bcParticle || blend!=2) && (t->filter&0x0fff0000)==0x02060000 && FOREST_OPTION(RECOMP_NV2A_BC1_FILTER)!=NULL;
 #ifdef TA_BATTLE
 #ifdef TA_EE_MATERIALS

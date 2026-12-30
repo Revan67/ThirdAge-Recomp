@@ -50,6 +50,20 @@ float4 filtered(uint addr,uint size,float2 uv,bool clamped,uint height){
     precise float4 result=a+(c-a)*f.y;
     return result;
 }
+float3 glowTap(uint2 p){
+    return (word(2*640*464+p.y*256+p.x)>>uint3(0,8,16))&255;
+}
+uint4 menuGlowSample(float2 uv){
+    // Keep the four linear taps inside the final reduction in the atlas.
+    precise float2 q=clamp(uv-0.5,float2(132,4),float2(195,67));
+    uint2 lo=uint2(q),hi=min(lo+1,uint2(195,67));
+    precise float2 f=q-lo;
+    precise float3 a=glowTap(lo),b=glowTap(uint2(hi.x,lo.y));
+    precise float3 c=glowTap(uint2(lo.x,hi.y)),d=glowTap(hi);
+    a+=(b-a)*f.x;
+    c+=(d-c)*f.x;
+    return uint4(a+(c-a)*f.y+0.5,255);
+}
 uint4 decode(uint addr,uint size,int2 uv,uint flags){
     uint2 extent=uint2(size,flags>>16);
     uint2 t=(flags&16)?uint2(clamp(uv,0,int2(extent)-1)):(uint2(uv)&(extent-1));
@@ -155,7 +169,8 @@ void main(uint3 tid:SV_DispatchThreadID){
             if(flags&1024){
                 uint2 t=uint2(clamp(int2(floor(uv)),0,(flags&2048)?511:255));
                 uint4 texel;
-                if(flags&2048){
+                [branch] if(flags&16384)texel=menuGlowSample(uv);
+                else if(flags&2048){
                     uint offset=t.y*512+t.x;
                     uint alpha=(word(2*640*464+offset/4)>>(8*(offset%4)))&255;
                     texel=uint4(255,255,255,alpha);
@@ -216,7 +231,7 @@ void main(uint3 tid:SV_DispatchThreadID){
             throw std::runtime_error("invalid depth-only submission");
         run(ctx,v,{count},nullptr,0,nullptr,nullptr,nullptr,depth,0,0,nullptr,depth,nullptr,func,clampZ);
     }
-    static constexpr UINT menuBC2=19, menuBC3=20;
+    static constexpr UINT menuBC2=19, menuBC3=20, menuGlow=21;
     void run(Context& ctx,const PgraphProjectiveVertex* v,const std::vector<UINT>& counts,
              const UINT* slots,UINT materials,const PgraphProjectiveDraw* states,
              const BYTE* const* textures,UINT* color,const UINT* depth,UINT flatMode=0,UINT effect=0,const float* biases=nullptr,UINT* writeZ=nullptr,const BYTE* image=nullptr,
@@ -235,7 +250,8 @@ void main(uint3 tid:SV_DispatchThreadID){
             const char* value=getenv("RECOMP_NV2A_PROJECTIVE_EDGE_RULE");
             return value && strcmp(value,"1")==0;
         }();
-        stream[dynamic+tiles+1]=edges && !image && (!flatMode || flatMode>2);
+        // Count the glow strip's shared diagonal once during the additive blend.
+        stream[dynamic+tiles+1]=effect==menuGlow || (edges && !image && (!flatMode || flatMode>2));
         auto append=[&](const void* ptr,UINT bytes){
             UINT start=UINT(stream.size());
             stream.resize(start+bytes/4);
@@ -272,6 +288,12 @@ void main(uint3 tid:SV_DispatchThreadID){
                    m.mip_count!=4 || m.mip_first || m.mip_last!=3 || !m.filter_linear ||
                    !m.depth_write || m.depth_func!=6 || m.address_u!=1 || m.address_v!=1)
                     throw std::runtime_error("unexpected camera material");
+            }else if(effect==3 && n!=m.texture_height){
+                const bool clamped=n==64 && m.texture_height==32 && m.depth_func==6 && m.address_u==3;
+                const bool wrapped=n==128 && m.texture_height==256 && m.depth_func==7 && m.address_u==1;
+                if((!clamped && !wrapped) || m.address_v!=m.address_u || m.texture_bytes!=n*m.texture_height ||
+                   m.mip_count!=1 || m.filter_linear || m.depth_write || m.alpha_func!=7)
+                    throw std::runtime_error("unexpected reward effect");
             }else if(effect){
                 const bool bc1=blendGroup?m.filter_linear!=0:effect==8 || effect==15 || effect==17;
                 const bool clampedMist=effect==3 && n==128 && m.depth_func==6;
@@ -291,6 +313,7 @@ void main(uint3 tid:SV_DispatchThreadID){
         for(UINT i=0;i<counts.size();++i){
             UINT tex=0,size=0,flags=6u | (flatMode&1u) | (flatMode==6 ? 64u : 0u);
             if(image)flags|=1024u|(flatMode==10?2048u:flatMode==15?4096u:0u);
+            if(effect==menuGlow)flags|=16384u;
             // GEQUAL, alpha > 0, unblended diffuse color with depth write.
             if(flatMode==16){flags=4u|128u|256u;needDepth=true;}
             if(!flatMode && !depthOnly){

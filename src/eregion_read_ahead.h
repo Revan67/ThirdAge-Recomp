@@ -5,27 +5,52 @@ static DWORD WINAPI thirdage_prime_disc(void *context)
     HANDLE file = context;
     LARGE_INTEGER size;
     if (!GetFileSizeEx(file,&size)) { CloseHandle(file); return 0; }
-    int audio = size.QuadPart == 152436736;
-    if (!audio && size.QuadPart != 91947008) { CloseHandle(file); return 0; }
-    unsigned char *page = HeapAlloc(GetProcessHeap(), 0, 256 * 1024);
+    // Block indices are 64 KiB. Each count is a multiple of four so
+    // every read below is an aligned 256 KiB page. Only the private reader
+    // seeks. The kernel still services the game's original requests.
+    typedef struct { unsigned start, count; } Span;
+    static const Span scene[] = {{24,16}};
+    static const Span sound[] = {{256,128},{1871,8},{619,4}};
+    // Shared speech, combat and reward streams. In particular, the first
+    // Orc victory alternates between blocks 5131-5132 and 6245-6250.
+    // Warm 45 MiB in the OS file cache with a single reusable buffer.
+    static const Span combat[] = {
+        {8928,32},{9088,32},{9456,32},{9728,96},{10720,32},
+        {5072,208},{5376,144},{6128,144}
+    };
+    const Span *ranges;
+    unsigned count;
+    if (size.QuadPart == 91947008) {
+        ranges=scene; count=sizeof(scene)/sizeof(scene[0]);
+    } else if (size.QuadPart == 152436736) {
+        ranges=sound; count=sizeof(sound)/sizeof(sound[0]);
+    } else if (size.QuadPart == 751861760) {
+        ranges=combat; count=sizeof(combat)/sizeof(combat[0]);
+    } else { CloseHandle(file); return 0; }
+
+    const DWORD bytes=256*1024;
+    unsigned char *page = HeapAlloc(GetProcessHeap(), 0, bytes);
     if (page) {
-        // 64 KiB archive blocks observed at the opening, including the second audio stream.
-        const unsigned start[] = {audio ? 256 : 24, 1871};
-        const unsigned count[] = {audio ? 128 : 16, 8};
-        for (unsigned i=0; i<(audio ? 2u : 1u); ++i) {
+        unsigned pages=0;
+        for (unsigned i=0; i<count; ++i) {
             LARGE_INTEGER pos;
-            pos.QuadPart = (LONGLONG)start[i] * 65536;
+            pos.QuadPart = (LONGLONG)ranges[i].start * 65536;
             if (!SetFilePointerEx(file, pos, NULL, FILE_BEGIN)) break;
-            for (unsigned n=0; n<count[i]; n+=4) {
+            for (unsigned n=0; n<ranges[i].count; n+=4) {
                 DWORD got;
-                if (!ReadFile(file, page, 256*1024, &got, NULL) || got!=256*1024) break;
+                if (!ReadFile(file, page, bytes, &got, NULL) || got!=bytes) break;
+                ++pages;
             }
         }
         HeapFree(GetProcessHeap(), 0, page);
+        if (ranges==combat)
+            fprintf(stderr,"[pacing] shared sound read-ahead pages=%u\n",pages);
     }
     CloseHandle(file);
     return 0;
 }
+
+enum { TA_DISC_DIRECT, TA_DISC_PRIME, TA_DISC_CACHE };
 
 static int thirdage_disc_archive(const char *disc, ULONG DesiredAccess, ULONG CreateDisposition)
 {
@@ -39,10 +64,18 @@ static int thirdage_disc_archive(const char *disc, ULONG DesiredAccess, ULONG Cr
     } else {
         disc = NULL;
     }
-    return disc && CreateDisposition == XBOX_FILE_OPEN &&
-        DesiredAccess == (XBOX_GENERIC_READ | XBOX_SYNCHRONIZE | XBOX_FILE_READ_ATTRIBUTES) &&
-        (!_stricmp(disc, "\\Data\\Game\\e01c\\e01c01.sas") ||
-         !_stricmp(disc, "\\Data\\Game\\e01c\\e01c01.scx"));
+    if (!disc || CreateDisposition != XBOX_FILE_OPEN ||
+        DesiredAccess != (XBOX_GENERIC_READ | XBOX_SYNCHRONIZE | XBOX_FILE_READ_ATTRIBUTES))
+        return TA_DISC_DIRECT;
+
+    if (!_stricmp(disc, "\\Data\\Game\\globscen.sas") ||
+        !_stricmp(disc, "\\Data\\Game\\e01c\\e01c01.sas") ||
+        !_stricmp(disc, "\\Data\\Game\\e01c\\e01c01.scx"))
+        return TA_DISC_PRIME;
+
+    if (!_stricmp(disc, "\\Data\\Game\\globscen.scx"))
+        return TA_DISC_CACHE;
+    return TA_DISC_DIRECT;
 }
 
 static void thirdage_read_ahead(HANDLE h)

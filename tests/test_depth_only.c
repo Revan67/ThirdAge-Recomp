@@ -3,6 +3,8 @@
 #ifndef TA_TEST_WARP
 #error This regression requires the WARP-only test target.
 #endif
+// FNV-1a of synthetic indices 0 through 941.
+#define TA_TEST_OUTPOST_SIGNATURE UINT64_C(0x948358b3d042eec6)
 #include "forest.c"
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "line %d failed: %s\n", __LINE__, #c); exit(1); } } while (0)
@@ -118,20 +120,377 @@ static void compare_draw(unsigned groups)
 }
 
 #ifdef TA_COMBAT_EFFECTS
+// The initial terrain strip is synthetic. Use a genuine BC1 mip chain
+// afterward so collecting a marker without uploading the door material fails.
+static void check_outpost_terrain(unsigned sample, int prefix)
+{
+    reset();
+    forest.sample=sample;
+    forest.flips=1000;
+    CHECK(!forest.outpost && !sawProjective && !forest.batches);
+    Texture *t=texture_stage(0);
+    const unsigned offset=XBOX_CONTIG_BASE+depthOffset+bytes;
+    *t=(Texture){.offset=offset, .valid=1, .format_word=0x08810c29, .color=0xc,
+        .width=256, .height=256, .pitch=512, .addr_u=1, .addr_v=1,
+        .filter=0x02062000, .control=0x4003ffc0};
+    for (unsigned i=0;i<32768+10880;i+=8) {
+        const uint32_t block[]={i<32768 ? 0xf800 : 0x07e0, 0}; // red strip, green door
+        memcpy(memory+offset+i,block,sizeof(block));
+    }
+    // The preceding MENU_ADD case sets the full-size double-modulate surface.
+    s_gpu.prim=NV_PRIM_TRIANGLE_STRIP;
+    s_gpu.transform_mode=4;
+    s_gpu.inline_active=0;
+    s_gpu.idx_count=942;
+    for (unsigned i=0;i<s_gpu.idx_count;i++) s_gpu.idx[i]=(uint16_t)i;
+    s_gpu.depth_enabled=s_gpu.depth_write=s_gpu.alpha_enabled=1;
+    s_gpu.depth_func=0x206;
+    s_gpu.alpha_func=0x204;
+    s_gpu.alpha_ref=0;
+    s_gpu.blend_dfactor=NV097_BLEND_ONE_MINUS_SRC_ALPHA;
+    uint8_t *target=(uint8_t*)depth;
+    const float a[]={48,48}, b[]={176,48}, c[]={48,176};
+    const float uv[4][3][2]={{{0,0},{64,0},{0,64}}};
+    const float rgba[3][4]={{1,1,1,1},{1,1,1,1},{1,1,1,1}};
+    const float w[]={1,1,1}, z[]={1024,1024,1024};
+    unsigned before=forest.groups;
+    CHECK(outpost_terrain(1,t));
+    CHECK(!outpost_terrain(2,t));
+    if (prefix) {
+        // An unrelated strip with identical material and length can still
+        // render as ordinary terrain. It must not enable the outpost passes.
+        s_gpu.idx[941]--;
+        forest_begin(1,target);
+        CHECK(sawProjective && !forest.outpost && forest.collecting);
+        CHECK(forest_triangle(a,b,c,uv,w,z,rgba,1,0xffffffff));
+        forest_end(target);
+        CHECK(forest.batches==1);
+        ++s_gpu.idx[941];
+    }
+    forest_begin(1,target);
+    CHECK(forest.outpost && forest.collecting && sawProjective);
+    CHECK(forest.groups==before+prefix && !forest.batches);
+    if (prefix) CHECK((color[64*640+64]&0xffffff)==0xff0000);
+    CHECK(forest_triangle(a,b,c,uv,w,z,rgba,1,0xffffffff));
+    forest_end(target);
+    forest_begin(1,target);
+    CHECK(forest.outpost && forest.batches==1); // no repeated prefix flush
+    forest_end(target);
+
+    s_gpu.idx_count=4;
+    t->offset=offset+32768;
+    t->height=64;
+    t->format_word=0x06840c29;
+    forest_begin(1,target);
+    CHECK(forest.outpost && forest.collecting);
+    unsigned slot=forest.slots[forest.batches];
+    CHECK(forest.states[slot].texture_height==64 && forest.states[slot].mip_count==4);
+    CHECK(forest.states[slot].texture_bytes==8192+2048+512+128);
+    // Replace red with green at equal depth. Inverted ordering leaves red.
+    CHECK(forest_triangle(a,b,c,uv,w,z,rgba,1,0xffffffff));
+    forest_end(target);
+    forest_flip(XBOX_CONTIG_BASE+colorOffset,2560);
+    CHECK(!forest.outpost && !sawProjective && !forest.active && !forest.batches);
+    CHECK(forest.sample==sample && forest.groups>before+prefix);
+    unsigned changed=0;
+    for (unsigned i=0;i<pixels;i++) {
+        unsigned x=i%640, y=i/640;
+        CHECK((depth[i]&255)==(i&255));
+        if (color[i]==0x80403020u+i) CHECK((depth[i]>>8)==512);
+        else {
+            CHECK(x>=48 && y>=48 && x+y<=224);
+            CHECK((color[i]&0xffffff)==0x00ff00 && (depth[i]>>8)==1024);
+            ++changed;
+        }
+    }
+    CHECK(changed>8000);
+    forest_begin(1,target);
+    CHECK(!forest.outpost && !forest.collecting); // rectangular pass alone
+    t->height=256;
+    t->format_word=0x08810c29;
+    t->offset=XBOX_CONTIG_BASE+xbox_ContiguousAllocatedBytes()-1;
+    s_gpu.idx_count=942;
+    CHECK(outpost_terrain(1,t));
+    forest_begin(1,target);
+    CHECK(!forest.outpost && !forest.collecting); // reject truncated texture
+    forest_flip(XBOX_CONTIG_BASE+colorOffset,2560);
+}
+
+// The opaque 64-square and 512x256 strips behind rewards must share one
+// submission. Give the four mip levels distinct results, including a fully
+// transparent layer, and draw both textures at equal Z on the final patch.
+static void check_reward_terrain(int reverse)
+{
+    const unsigned before=forest.groups;
+    const unsigned end=XBOX_CONTIG_BASE+xbox_ContiguousAllocatedBytes();
+    uint8_t *target=(uint8_t*)depth;
+    const float rgba[3][4]={{1,1,1,1},{1,1,1,1},{1,1,1,1}};
+    const float w[]={1,1,1}, z[]={1024,1024,1024};
+    const uint32_t colors[]={0xf800,0x07e0,0,0x001f};
+    // Keep the fixed-function strip state from check_outpost_terrain.
+    s_gpu.blend_enable=0;
+    forest.sample=reverse ? 180 : 0;
+    for (int gpu=0;gpu<2;gpu++) {
+        reset();
+        forest.outpost=1;
+        unsigned cursor=end;
+        for (int i=0;i<2;i++) {
+            const int wide=i^reverse;
+            const unsigned span=wide ? 87040 : 2720;
+            const unsigned width=wide ? 512 : 64, height=wide ? 256 : 64;
+            Texture *t=texture_stage(0);
+            cursor-=span;
+            *t=(Texture){.offset=cursor, .valid=1,
+                .format_word=wide ? 0x08940c29 : 0x06640c29, .color=0xc,
+                .width=width, .height=height, .addr_u=1, .addr_v=1,
+                .filter=0x02062000, .control=0x4003ffc0};
+            unsigned copied=0;
+            for (unsigned level=0;level<4;level++) {
+                const uint32_t block[]={colors[level],level==2 ? UINT32_MAX : 0};
+                for (unsigned n=0;n<(width>>level)*(height>>level)/16;n++) {
+                    memcpy(memory+t->offset+copied,block,8);
+                    copied+=8;
+                }
+            }
+            CHECK(copied==span);
+            s_gpu.idx_count=wide || !reverse ? 20 : 18;
+            if (gpu) {
+                if (!i) {
+#define REJECT_TERRAIN(field,value) do { \
+    const uint32_t saved=(field); (field)=(value); \
+    forest_begin(1,target); CHECK(!forest.collecting && !forest.batches); \
+    (field)=saved; \
+} while (0)
+                    REJECT_TERRAIN(forest.outpost,0);
+                    REJECT_TERRAIN(s_gpu.depth_func,0x207);
+                    REJECT_TERRAIN(s_gpu.depth_write,0);
+                    REJECT_TERRAIN(s_gpu.alpha_enabled,0);
+                    REJECT_TERRAIN(s_gpu.stencil_enabled,1);
+                    REJECT_TERRAIN(t->control,0);
+                    REJECT_TERRAIN(t->filter,0x02063f3c);
+                    REJECT_TERRAIN(t->offset,end-span+1);
+#undef REJECT_TERRAIN
+                    forest_begin(2,target);
+                    CHECK(!forest.collecting);
+                }
+                forest_begin(1,target);
+                CHECK(forest.collecting && forest.batches==(unsigned)i && forest.groups==before);
+                const PgraphProjectiveDraw *m=&forest.states[forest.slots[i]];
+                CHECK(m->texture_width==width && m->texture_height==height && m->texture_bytes==span);
+                CHECK(m->filter_linear && m->mip_count==4 && !m->mip_first && m->mip_last==3);
+            }
+            for (int j=0;j<=4;j++) {
+                // The odd height puts the diagonal between sample centers
+                // under both edge rules. UV gradients select exact mip levels.
+                const float x=48.f+80*j,y=(j==4 || !i) ? 48.f : 144.f;
+                const float a[]={x,y}, b[]={x+64,y}, c[]={x,y+65};
+                const float scale=(float)(1u<<(j==4 ? i*3 : j));
+                const float uv[4][3][2]={{{0,0},{64*scale,0},{0,65*scale}}};
+                raster_triangle(a,b,c,0xffffffff,uv,w,z,target,rgba);
+            }
+            forest_end(target);
+        }
+        if (gpu) CHECK(forest.batches==2 && forest.materials==2);
+        forest_flip(XBOX_CONTIG_BASE+colorOffset,2560);
+        CHECK(forest.groups==before+gpu);
+        CHECK(color[60*640+60]==0xffff0000 && color[60*640+140]==0xff00ff00);
+        CHECK(color[60*640+220]==0x80403020u+60*640+220 && color[60*640+300]==0xff0000ff);
+        CHECK(color[60*640+380]==0xff0000ff);
+        if (!gpu) memcpy(reference,color,bytes);
+        CHECK(!memcmp(reference,color,bytes));
+        for(unsigned pixel=0;pixel<pixels;pixel++) {
+            unsigned expectedZ=reference[pixel]==0x80403020u+pixel ? 512 : 1024;
+            CHECK(depth[pixel]==((expectedZ<<8)|(pixel&255)));
+        }
+    }
+    s_gpu.blend_enable=1;
+}
+
+// Match the battle transition's 32 inline, overlapping BC2 quads. For
+// SRC_ALPHA/ONE, the current scalar renderer adds even with equation 800B.
+// This checks parity with that renderer, including the alpha channel.
+static void check_combat_particles(uint32_t filter)
+{
+    Texture *t=texture_stage(0);
+    t->filter=filter;
+    t->control=0x4003ffc0;
+    s_gpu.depth_func=0x207;
+    s_gpu.blend_dfactor=NV097_BLEND_ONE;
+    s_gpu.blend_equation=0x800b;
+    s_gpu.alpha_ref=0;
+    s_gpu.idx_count=128;
+    forest.sample=180;
+    uint8_t *target=(uint8_t*)depth;
+    const unsigned before=forest.groups;
+    CHECK(!forest.active && !forest.ready && !forest.batches && s_gpu.inline_active);
+    // Each near miss must stay on software with this blend equation.
+#define REJECT_PARTICLE(field,value) do { \
+    const uint32_t saved=(field); (field)=(value); \
+    forest_begin(2,target); CHECK(!forest.collecting && !forest.batches); \
+    (field)=saved; \
+} while (0)
+    REJECT_PARTICLE(forest.sample,0);
+    REJECT_PARTICLE(forest.ready,1);
+    REJECT_PARTICLE(s_gpu.idx_count,127);
+    REJECT_PARTICLE(s_gpu.prim,NV_PRIM_TRIANGLE_STRIP);
+    REJECT_PARTICLE(s_gpu.transform_mode,4);
+    REJECT_PARTICLE(s_gpu.inline_active,0);
+    REJECT_PARTICLE(s_gpu.blend_equation,0x800a);
+    REJECT_PARTICLE(s_gpu.blend_sfactor,NV097_BLEND_ONE);
+    REJECT_PARTICLE(s_gpu.blend_dfactor,NV097_BLEND_ONE_MINUS_SRC_ALPHA);
+    REJECT_PARTICLE(s_gpu.depth_func,0x206);
+    REJECT_PARTICLE(s_gpu.depth_write,1);
+    REJECT_PARTICLE(s_gpu.alpha_enabled,1);
+    REJECT_PARTICLE(s_gpu.stencil_enabled,1);
+    REJECT_PARTICLE(t->addr_u,3);
+    REJECT_PARTICLE(t->filter,0x02064f13);
+    REJECT_PARTICLE(t->control,0);
+    REJECT_PARTICLE(t->offset,XBOX_CONTIG_BASE+xbox_ContiguousAllocatedBytes()-1);
+#undef REJECT_PARTICLE
+
+    // Negative UV wraps to the last BC2 block, magenta with alpha 51.
+    const uint32_t block[]={0x33333333u,0x33333333u,0xf81f,0};
+    memcpy(memory+t->offset+64*64-16,block,sizeof(block));
+    const unsigned sample=29*640+41;
+    const float uv[4][3][2]={{{-4,-4},{156,-4},{-4,92}}};
+    const float uv2[4][3][2]={{{156,92},{-4,92},{156,-4}}};
+    const float rgba[3][4]={{.5f,.5f,.5f,.5f},{.5f,.5f,.5f,.5f},{.5f,.5f,.5f,.5f}};
+    // Z is below the previous value. GEQUAL would reject all fragments.
+    const float w[]={1,1,1}, z[]={128,128,128};
+    for (int gpu=0;gpu<2;gpu++) {
+        reset();
+        s_gpu.idx_count=128;
+        color[sample]=0x80403020;
+        if (gpu) {
+            forest_begin(2,target);
+            CHECK(forest.collecting && battle_kind==3);
+            const PgraphProjectiveDraw *state=&forest.states[forest.slots[forest.batches]];
+            CHECK(state->depth_func==7 && !state->depth_write);
+        }
+        for (int i=0;i<32;i++) {
+            const float x=40.f+4*i,y=28.f+3*i;
+            const float a[]={x,y}, b[]={x+160,y}, c[]={x,y+96}, d[]={x+160,y+96};
+            raster_triangle(a,b,c,0xffffffff,uv,w,z,target,rgba);
+            raster_triangle(d,c,b,0xffffffff,uv2,w,z,target,rgba);
+        }
+        forest_end(target);
+        forest_flush();
+        CHECK(forest.groups==before+gpu);
+        CHECK(color[sample]==0x8a733053u);
+        if (!gpu) memcpy(reference,color,bytes);
+        CHECK(!memcmp(color,reference,bytes));
+        for (unsigned i=0;i<pixels;i++) CHECK(depth[i]==((512u<<8)|(i&255)));
+    }
+    forest.sample=forest.active=sawProjective=0;
+    s_gpu.depth_func=0x206;
+    s_gpu.blend_dfactor=NV097_BLEND_ONE_MINUS_SRC_ALPHA;
+    s_gpu.blend_equation=NV097_BLEND_FUNC_ADD;
+    s_gpu.alpha_ref=2;
+}
+
+// A level-up draws clamped GEQUAL and wrapped ALWAYS quads followed by
+// additive untextured strips. Compare both material orders, including a
+// direct load with no opening sample. Leave the adjacent rows untouched.
+static void check_reward_animation(unsigned shortCount, unsigned tallCount, unsigned stripCount, int reverse)
+{
+    Texture *t=texture_stage(0), oldTexture=*t;
+    Nv2aCombiner *rc=&s_gpu.combiner, oldCombiner=*rc;
+    const unsigned before=forest.groups;
+    uint8_t *target=(uint8_t*)depth;
+    const float a[]={40,24}, b[]={296,24}, c[]={40,280};
+    const float uv[4][3][2]={{{-30,-40},{256,-40},{-30,544}}};
+    const float rgba[3][4]={{.125f,.5f,.25f,.25f},{.5f,.125f,.25f,.125f},{.25f,.5f,.125f,.5f}};
+    const float w[]={1,.5f,1}, z[]={256,768,768};
+    for (unsigned i=0;i<128*256;i++) memory[t->offset+i]=(uint8_t)(17*i+(i>>3));
+    for (int gpu=0;gpu<2;gpu++) {
+        reset();
+        forest.sample=reverse ? 180 : 0;
+        forest.outpost=1;
+        s_gpu.prim=NV_PRIM_QUADS;
+        s_gpu.transform_mode=6;
+        s_gpu.blend_dfactor=NV097_BLEND_ONE;
+        s_gpu.sample_mask=1;
+        *rc=oldCombiner;
+        t->control=0x4003ffc0;
+        t->filter=0x02063f3c;
+        for (int i=0;i<2;i++) {
+            int tall=i^reverse;
+            s_gpu.idx_count=tall ? tallCount : shortCount;
+            s_gpu.depth_func=tall ? 0x207 : 0x206;
+            t->format_word=tall ? 0x08710e29 : 0x05610e29;
+            t->width=tall ? 128 : 64;
+            t->height=tall ? 256 : 32;
+            t->addr_u=t->addr_v=tall ? 1 : 3;
+            if (gpu) {
+                if (!i) {
+#define REJECT_REWARD(field,value) do { \
+    const uint32_t saved=(field); (field)=(value); \
+    forest_begin(2,target); CHECK(!forest.collecting && !forest.batches); \
+    (field)=saved; \
+} while (0)
+                    REJECT_REWARD(forest.outpost,0);
+                    REJECT_REWARD(s_gpu.idx_count,4);
+                    REJECT_REWARD(s_gpu.inline_active,0);
+                    REJECT_REWARD(s_gpu.depth_func,tall ? 0x206 : 0x207);
+                    REJECT_REWARD(s_gpu.stencil_enabled,1);
+                    REJECT_REWARD(t->addr_u,tall ? 3 : 1);
+                    REJECT_REWARD(t->filter,0x02063f3d);
+                    REJECT_REWARD(t->offset,XBOX_CONTIG_BASE+xbox_ContiguousAllocatedBytes()-t->width*t->height+1);
+#undef REJECT_REWARD
+                }
+                forest_begin(2,target);
+                CHECK(forest.collecting && battle_kind==3 && forest.batches==(unsigned)i);
+                const PgraphProjectiveDraw *m=&forest.states[forest.slots[i]];
+                CHECK(m->texture_bytes==t->width*t->height && m->depth_func==(tall?7:6) && !m->depth_write);
+            }
+            raster_triangle(a,b,c,0xffffffff,uv,w,z,target,rgba);
+            forest_end(target);
+        }
+        s_gpu.prim=NV_PRIM_TRIANGLE_STRIP;
+        s_gpu.transform_mode=4;
+        s_gpu.depth_func=0x207;
+        s_gpu.idx_count=stripCount;
+        s_gpu.sample_mask=rc->shader=0;
+        rc->rgb_in[0]=0x2004; rc->alpha_in[0]=0x2014;
+        rc->rgb_out[0]=rc->alpha_out[0]=0xc00;
+        CHECK((s_gpu.combiner_ready=nv2a_rc_valid(rc)));
+        if (gpu) {
+            s_gpu.idx_count=34; CHECK(!fx_profile(1)); s_gpu.idx_count=stripCount;
+            s_gpu.alpha_enabled=1; CHECK(!fx_profile(1)); s_gpu.alpha_enabled=0;
+            rc->rgb_in[0]=0x2005; CHECK(!fx_profile(1)); rc->rgb_in[0]=0x2004;
+            CHECK(!fx_profile(2));
+            CHECK(forest.batches==2 && forest.groups==before);
+            forest_begin(1,target);
+            CHECK(forest.collecting && fx_mode==3 && forest.groups==before+1);
+        }
+        raster_triangle(a,b,c,0xffffffff,reverse ? NULL : uv,w,z,target,rgba);
+        forest_end(target);
+        forest_flush();
+        CHECK(forest.groups==before+2*gpu);
+        if (!gpu) memcpy(reference,color,bytes);
+        CHECK(!memcmp(color,reference,bytes));
+        CHECK(color[64*640+80]!=0x80403020u+64*640+80);
+        for(unsigned i=0;i<pixels;i++) CHECK(depth[i]==((512u<<8)|(i&255)));
+    }
+    *t=oldTexture;
+    *rc=oldCombiner;
+    s_gpu.sample_mask=1;
+    s_gpu.transform_mode=6;
+    forest.sample=forest.active=forest.outpost=sawProjective=0;
+}
+
 // Reuse the double-modulate GEQUAL quad setup from the particle test.
 // Exercise the stage after recognition, including a clamp sample outside
 // the texture and partial depth rejection. The guest target stays pitched.
-static void check_outpost_effect(unsigned width)
+static void check_outpost_effect(unsigned width, uint32_t filter, int reward, int battle)
 {
     Texture *t=texture_stage(0);
     t->format_word=width==32 ? 0x05510e29 : 0x07710e29;
-    t->filter=0x02063f4b;
+    t->filter=filter;
     t->control=0x4003ffc0;
     t->width=t->height=width;
-    t->addr_u=t->addr_v=width==32 ? 1 : 3;
     for (unsigned i=0;i<width*width;i++)
         memory[t->offset+i]=(uint8_t)(17*i+(i>>1));
-    s_gpu.blend_dfactor=NV097_BLEND_ONE;
     const float a[]={32,16}, b[]={288,16}, c[]={32,272};
     const float uv[4][3][2]={{{-4,-8},{252,-8},{-4,248}}};
     const float rgba[3][4]={{0.25f,0.5f,1,0.5f},{0.25f,0.5f,1,0.5f},{0.25f,0.5f,1,0.5f}};
@@ -142,12 +501,53 @@ static void check_outpost_effect(unsigned width)
         reset();
         s_gpu.idx_count=4;
         sawProjective=1;
-        forest.outpost=gpu;
+        forest.outpost=gpu && !battle;
+        forest.sample=gpu && battle ? 180 : 0;
+        t->addr_u=t->addr_v=width==32 ? 1 : 3;
+        s_gpu.prim=NV_PRIM_QUADS;
+        s_gpu.depth_func=0x206;
+        s_gpu.alpha_enabled=0;
+        s_gpu.blend_dfactor=NV097_BLEND_ONE;
+        s_gpu.combiner.alpha_out[0]=0x10c00;
+        if (gpu && !reward) {
+            // Only the wrapped glow admits a different LOD bias. Reject
+            // changes to the filter mode and the clamped mist profile.
+            t->filter=width==32 ? 0x02064f09 : 0x02063f09;
+            forest_begin(2,target);
+            CHECK(!forest.collecting);
+            t->filter=filter;
+            if (width==128) {
+                // Battle entry may use wrapped glow but never admits mist.
+                forest.outpost=0;
+                forest.sample=180;
+                forest_begin(2,target);
+                CHECK(!forest.collecting);
+                forest.sample=0;
+                forest.outpost=1;
+            }
+        }
         forest_begin(2,target);
         CHECK(!!forest.collecting==gpu);
         raster_triangle(a,b,c,0xffffffff,uv,w,z,target,rgba);
         forest_end(target);
-        forest_flush();
+        if (reward) {
+            // Reuse the pending effect's texture for a clamped panel.
+            // Blend over the completed effect, including its wrapped edge.
+            t->addr_u=t->addr_v=3;
+            s_gpu.prim=NV_PRIM_TRIANGLE_STRIP;
+            s_gpu.depth_func=0x207;
+            s_gpu.alpha_enabled=1;
+            s_gpu.blend_dfactor=NV097_BLEND_ONE_MINUS_SRC_ALPHA;
+            s_gpu.combiner.alpha_out[0]=0xc00;
+            CHECK((s_gpu.combiner_ready=nv2a_rc_valid(&s_gpu.combiner)));
+            if (gpu) {
+                CHECK(forest.active && forest.batches);
+                CHECK(menu_begin(2,target) && menu.mode==MENU_BC2 && !forest.batches);
+                CHECK(forest.groups==before+1);
+            }
+            raster_triangle(a,b,c,0xffffffff,uv,w,z,target,rgba);
+            if (gpu) menu_end();
+        } else forest_flush();
         if (!gpu) memcpy(reference,color,bytes);
         unsigned changed=0;
         for (unsigned i=0;i<pixels;i++) {
@@ -157,12 +557,12 @@ static void check_outpost_effect(unsigned width)
         }
         CHECK(changed>1000);
     }
-    CHECK(forest.groups==before+1);
-    forest.active=forest.outpost=sawProjective=0;
+    CHECK(forest.groups==before+1+reward);
+    forest.sample=forest.active=forest.outpost=sawProjective=0;
 }
 #endif
 
-// Compare the pre-scene compute paths against the same guest fragment
+// Compare the menu compute paths against the same guest fragment
 // operations, including unchanged depth, scissor padding and adjacent rows.
 static void check_menu(MenuMode mode)
 {
@@ -236,6 +636,11 @@ static void check_menu(MenuMode mode)
         s_gpu.depth_func = particles ? 0x206 : 0x207;
     }
 
+    if (!forest.sample) {
+        forest.sample = 180;
+        CHECK(menu_mode(projective,t) == (mode==MENU_BC2 ? mode : MENU_NONE));
+        forest.sample = 0;
+    }
     const int add = mode == MENU_ADD;
     const float a[]={add?32.5f:0.5f,add?16.5f:0.5f};
     const float b[]={add?608.5f:256.5f,a[1]}, c[]={a[0],add?464.5f:256.5f};
@@ -247,6 +652,14 @@ static void check_menu(MenuMode mode)
         reset();
         s_gpu.idx_count = 4;
         if (gpu) CHECK(menu_begin(projective,target) && menu.mode == mode);
+        if (forest.sample && mode==MENU_BC2) {
+            // First clipped corner is too small for a dispatch. The larger
+            // triangle overlaps it and must see the updated destination.
+            const float p[]={192,64}, q[]={192,168}, r[]={106,168};
+            const uint64_t prior=s_gpu.pixels;
+            raster_triangle(p,q,r,0x807f7f7f,uv,w,z,target,rgba);
+            CHECK(s_gpu.pixels>prior && !menu.count);
+        }
         raster_triangle(a,b,c,0x807f7f7f,uv,screenSpace?NULL:w,screenSpace?NULL:z,
                         target,screenSpace?NULL:rgba);
         if (gpu) menu_end();
@@ -262,8 +675,22 @@ static void check_menu(MenuMode mode)
     CHECK(forest.groups==before+1 && !menu.mode && !menu.count);
 #ifdef TA_COMBAT_EFFECTS
     if (particles) {
-        check_outpost_effect(32);
-        check_outpost_effect(128);
+        check_combat_particles(0x02063f06);
+        check_combat_particles(0x02063f13);
+        printf("WARP combat burst passed, both BC2 biases matched software color and preserved depth\n");
+        check_reward_animation(112,8,35,0);
+        check_reward_animation(144,16,67,1);
+        check_reward_animation(144,24,35,0);
+        printf("WARP level-up passed, both BC2 depth modes and diffuse strips matched software\n");
+        for (int battle=0;battle<=1;battle++) {
+            check_outpost_effect(32,0x02063f4b,0,battle);
+            check_outpost_effect(32,0x02063f09,0,battle);
+            check_outpost_effect(32,0x02063000,0,battle);
+            check_outpost_effect(32,0x02063f4b,1,battle);
+            check_outpost_effect(32,0x02063f09,1,battle);
+        }
+        check_outpost_effect(128,0x02063f4b,0,0);
+        check_outpost_effect(128,0x02063f4b,1,0);
     }
 #endif
 }
@@ -401,8 +828,18 @@ int main(void)
     printf("WARP early-menu passed: six color paths matched software, depth unchanged\n");
     printf("WARP clear lanes passed: all 16 A8R8G8B8 combinations and outpost alpha mask\n");
 #ifdef TA_COMBAT_EFFECTS
+    check_outpost_terrain(0,0);
+    check_outpost_terrain(180,0);
+    check_outpost_terrain(180,1);
+    check_reward_terrain(0);
+    check_reward_terrain(1);
+    printf("WARP reward terrain passed, four BC1 mips, order, bounds and full color/depth matched software\n");
+    printf("WARP terrain passed: direct load, post-opening, queued prefix, flip reset and bounds\n");
     printf("WARP outpost passed: wrapped and clamped GEQUAL effects matched software\n");
 #endif
+    forest.sample=180;
+    check_menu(MENU_BC2);
+    printf("WARP reward layers passed, clipped BC2 matched software after the opening\n");
     VirtualFree(memory,0,MEM_RELEASE);
     return 0;
 }

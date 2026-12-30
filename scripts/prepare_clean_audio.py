@@ -5,6 +5,28 @@ from prepare_shared_entries import prepare_shared_entries
 from prepare_gp import prepare_audio, prepare_event_clear
 
 
+def instrument_titles(source):
+    """Observe the original font and A8 cache writes in the local guest only."""
+    for anchor, hook in (
+        ("loc_000A06E0: ;", """
+    if (MEM32(esp) == 0x000B45B3u && MEM32(esp+4) == 26047u && ecx) {
+        extern void ta_title_font(const unsigned char *, unsigned);
+        ta_title_font((const unsigned char *)XBOX_PTR(ecx), MEM32(esp+4));
+    }"""),
+        ("loc_000A08D0: ;", """
+    if ((MEM32(esp) == 0x000B4781u || MEM32(esp) == 0x000B48F2u) &&
+        MEM32(esp+12) == 0x003105D0u && MEM32(esp+28)) {
+        extern void ta_title_write(unsigned, unsigned, unsigned, const uint16_t *);
+        ta_title_write(MEM32(esp+28), MEM32(esp+8), MEM32(esp+16),
+                       (const uint16_t *)XBOX_PTR(0x003105D0u));
+    }"""),
+    ):
+        if source.count(anchor) != 1:
+            raise RuntimeError("Unexpected title font code. Check your disc and release.")
+        source = source.replace(anchor, anchor + hook)
+    return source
+
+
 def check_gameplay_entries(gen):
     """A discovery seed alone does not guarantee callable guest code."""
     dispatch = (gen / "recomp_dispatch.c").read_bytes()
@@ -60,12 +82,23 @@ def prepare_disc_reads(kernel: bytes, helper: bytes) -> bytes:
     marker = b"#if defined(_WIN32)"
     kernel = replace_once(kernel, marker, marker + b"\n" + helper)
     kernel = replace_once(kernel, b"if (CreateOptions & XBOX_FILE_NO_INTERMEDIATE_BUFFERING)",
-                          b"""const int archive = (CreateOptions & XBOX_FILE_NO_INTERMEDIATE_BUFFERING) &&
-            thirdage_disc_archive(get_xbox_path(ObjectAttributes), DesiredAccess, CreateDisposition);
-        if ((CreateOptions & XBOX_FILE_NO_INTERMEDIATE_BUFFERING) && !archive)""")
+                          b"""const int archive = (CreateOptions & XBOX_FILE_NO_INTERMEDIATE_BUFFERING)
+            ? thirdage_disc_archive(get_xbox_path(ObjectAttributes), DesiredAccess, CreateDisposition)
+            : TA_DISC_DIRECT;
+        if ((CreateOptions & XBOX_FILE_NO_INTERMEDIATE_BUFFERING) && archive == TA_DISC_DIRECT)""")
+    # Use the same monotonic clock as the renderer. Record no paths or data.
+    start = b"    DWORD bytes_read = 0;"
+    kernel = replace_once(kernel, start, b"    const ULONGLONG read_start = GetTickCount64();\n" + start)
+    failed = b'    if (!result && getenv("RECOMP_FILE_TRACE")) {'
+    kernel = replace_once(kernel, failed, br"""    const ULONGLONG read_end = GetTickCount64();
+    if (read_end - read_start >= 64) {
+        fprintf(stderr, "[pacing] tick=%llu read_ms=%llu bytes=%lu thread=%lu\n",
+                read_end, read_end - read_start, (unsigned long)Length, GetCurrentThreadId());
+    }
+""" + failed)
     opened = b"xbox_disposition_to_win32(CreateDisposition), flags_and_attrs, NULL);"
     return replace_once(kernel, opened, opened + b"""
-        if (archive && h != INVALID_HANDLE_VALUE)
+        if (archive == TA_DISC_PRIME && h != INVALID_HANDLE_VALUE)
             thirdage_read_ahead(h);""")
 
 
@@ -73,8 +106,9 @@ def main():
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--combat-candidate", action="store_true")
+    parser.add_argument("--gameplay", action="store_true")
     args = parser.parse_args()
-    work = root / "build" / ("combat-candidate" if args.combat_candidate else "repro")
+    work = root / "build" / ("gameplay" if args.gameplay else "combat-candidate" if args.combat_candidate else "repro")
     guest = work / "recomp/gen/recomp_0013.c"
     apu = work / "xbox/src/apu/apu_dsp.c"
     check_gameplay_entries(guest.parent)
@@ -82,6 +116,8 @@ def main():
     names = prepare_shared_entries(guest.parent, shared)
     (shared / "sources.txt").write_text("\n".join(names))
     check_gameplay_entries(shared)
+    title = shared / "recomp_0003.c"
+    title.write_text(instrument_titles(title.read_text(encoding="utf-8")), encoding="utf-8")
     chunk, _, service = prepare_audio(root, guest.read_bytes(), apu)
     event, bridge = prepare_event_clear(
         (guest.parent / "recomp_0011.c").read_bytes(),

@@ -335,38 +335,42 @@ struct Surface {
     bool published=false;
     unsigned hits=0;
     bool reused=false;
-    // Only the fixed forest scissor can leave the margins undefined.
-    // Full consumers must re-upload after any partial publication.
-    bool partial=false;
-    bool matches(const void* input,UINT pitch,bool region) {
+    D3D12_BOX validColor{};
+    bool matches(const void* input,UINT pitch,const D3D12_BOX& area) {
+        // Reusing a subrectangle is safe only where both the resource and
+        // its completed readback are known to cover every requested pixel.
+        if(area.left<validColor.left || area.top<validColor.top ||
+           area.right>validColor.right || area.bottom>validColor.bottom) return false;
         BYTE *data;
         check(readback->Map(0,nullptr,reinterpret_cast<void**>(&data)));
         bool same=true;
-        for(UINT y=region ? 16 : 0;y<rows && same;y++){
+        for(UINT y=area.top;y<area.bottom && same;y++){
             auto src=data+y*footprint.Footprint.RowPitch;
             auto guest=static_cast<const BYTE*>(input)+y*pitch;
-            same=region ? !memcmp(src+128,guest+128,576*4) : !memcmp(src,guest,rowBytes);
+            same=!memcmp(src+4*area.left,guest+4*area.left,4*(area.right-area.left));
         }
         D3D12_RANGE none={0,0};
         readback->Unmap(0,&none);
         return same;
     }
 #endif
-    void initialize(Context& ctx, const void* input, UINT pitch=0, bool z24=false, bool region=false) {
+    void initialize(Context& ctx, const void* input, UINT pitch=0, bool z24=false,
+                    const D3D12_BOX* region=nullptr) {
 #ifdef TA_RESIDENT_CHECK
         // Only unpack marks this resource as completed. Any intervening use
         // invalidates the proof, including passes omitting depth readback.
-        bool valid=published && (!partial || region);
-        partial=region;
+        const bool valid=published;
+        const D3D12_BOX area=region ? *region : D3D12_BOX{0,0,0,footprint.Footprint.Width,rows,1};
         published=false;
         reused=false;
         // Reusing D24 failed color replay. Keep depth uploads mandatory.
-        if(valid && !z24 && pitch==2560 && rowBytes==2432 && rows==464 && matches(input,pitch,region)){
+        if(valid && !z24 && pitch==2560 && rowBytes==2432 && rows==464 && matches(input,pitch,area)){
             reused=true;
             ++hits;
             transition(ctx,D3D12_RESOURCE_STATE_COPY_SOURCE,usage);
             return;
         }
+        validColor=area;
 #endif
         if (initialized)
             transition(ctx, readback ? D3D12_RESOURCE_STATE_COPY_SOURCE : usage,
@@ -384,18 +388,25 @@ struct Surface {
         auto src=static_cast<const BYTE*>(input);
         for (UINT i=0;i<layouts.size();++i) {
             auto dst=data+layouts[i].Offset;
-            for (UINT y=0;y<heights[i];++y) {
+            // Only single-level, pitched render targets use a region.
+            const UINT top=region ? region->top : 0;
+            const UINT end=region ? region->bottom : heights[i];
+            const UINT left=region ? region->left : 0;
+            const UINT right=region ? region->right : UINT(strides[i]/4);
+            dst+=top*layouts[i].Footprint.RowPitch;
+            src+=top*pitch;
+            for (UINT y=top;y<end;++y) {
                 if (z24) {
                     auto out=reinterpret_cast<UINT*>(dst);
                     auto in=reinterpret_cast<const UINT*>(src);
-                    UINT x=0;
-                    for(;x+4<=strides[i]/4;x+=4) {
+                    UINT x=left;
+                    for(;x+4<=right;x+=4) {
                         auto v=_mm_loadu_si128((const __m128i*)(in+x));
                         _mm_storeu_si128((__m128i*)(out+x),_mm_srli_epi32(v,8));
                     }
-                    for(;x<strides[i]/4;x++) out[x]=in[x]>>8;
+                    for(;x<right;x++) out[x]=in[x]>>8;
                 } else if(region){
-                    if(y>=16) memcpy(dst+128,src+128,576*4);
+                    memcpy(dst+4*left,src+4*left,4*(right-left));
                 } else memcpy(dst,src,strides[i]);
                 src+=pitch ? pitch : strides[i];
                 dst+=layouts[i].Footprint.RowPitch;
@@ -404,7 +415,8 @@ struct Surface {
 #ifndef TA_TRANSFER_CACHE
         upload->Unmap(0, nullptr);
 #endif
-        for (UINT i=0;i<layouts.size();++i) transfer(ctx,upload.Get(),false,i);
+        // D3D12 depth/stencil planes require a whole-subresource copy.
+        for (UINT i=0;i<layouts.size();++i) transfer(ctx,upload.Get(),false,i,z24 ? nullptr : region);
         transition(ctx, D3D12_RESOURCE_STATE_COPY_DEST, usage);
         initialized = true;
     }
@@ -415,41 +427,43 @@ struct Surface {
         ctx.list->ResourceBarrier(1, &barrier);
     }
 
-    void transfer(Context& ctx, ID3D12Resource* buffer, bool download, UINT level=0) {
+    void transfer(Context& ctx, ID3D12Resource* buffer, bool download, UINT level=0, const D3D12_BOX* region=nullptr) {
         D3D12_TEXTURE_COPY_LOCATION texture{image.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
         D3D12_TEXTURE_COPY_LOCATION linear{buffer, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
         texture.SubresourceIndex=level;
         linear.PlacedFootprint = layouts[level];
-        ctx.list->CopyTextureRegion(download ? &linear : &texture, 0,0,0,
-                                    download ? &texture : &linear, nullptr);
+        ctx.list->CopyTextureRegion(download ? &linear : &texture,
+                                    region ? region->left : 0,region ? region->top : 0,0,
+                                    download ? &texture : &linear, region);
     }
 
-    void copyOut(Context& ctx) {
+    void copyOut(Context& ctx, const D3D12_BOX* region=nullptr) {
         transition(ctx, usage, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        transfer(ctx, readback.Get(), true);
+        transfer(ctx, readback.Get(), true,0,region);
     }
 
-    void unpack(UINT* output, UINT pitch=0, bool z24=false) {
+    void unpack(UINT* output, UINT pitch=0, bool z24=false, const D3D12_BOX* region=nullptr) {
 #ifdef TA_RESIDENT_CHECK
         published=true;
 #endif
         BYTE* data;
         check(readback->Map(0, nullptr, reinterpret_cast<void**>(&data)));
-        UINT beginRow=0,limit=rows,offset=0;
+        const UINT beginRow=region ? region->top : 0,limit=region ? region->bottom : rows;
+        const UINT offset=region ? region->left : 0,end=region ? region->right : UINT(rowBytes/4);
         for (UINT y=beginRow; y<limit; ++y) {
             auto dst=output+y*(pitch ? pitch : rowBytes)/4+offset;
             auto src=reinterpret_cast<UINT*>(data+y*footprint.Footprint.RowPitch)+offset;
             if(z24) {
                 UINT x=0;
                 const auto stencil=_mm_set1_epi32(255);
-                for(;x+4+offset<=rowBytes/4;x+=4) {
+                for(;x+4+offset<=end;x+=4) {
                     auto z=_mm_loadu_si128((const __m128i*)(src+x));
                     auto s=_mm_loadu_si128((const __m128i*)(dst+x));
                     _mm_storeu_si128((__m128i*)(dst+x),_mm_or_si128(
                         _mm_slli_epi32(z,8),_mm_and_si128(s,stencil)));
                 }
-                for(;x+offset<rowBytes/4;x++) dst[x]=(src[x]<<8)|(dst[x]&255);
-            } else memcpy(dst,src,rowBytes-4*offset);
+                for(;x+offset<end;x++) dst[x]=(src[x]<<8)|(dst[x]&255);
+            } else memcpy(dst,src,4*(end-offset));
         }
         readback->Unmap(0, nullptr);
     }
@@ -479,6 +493,27 @@ void finish_flat(UINT*);
 #if defined(TA_INTEGER_FOG) || defined(THIRDAGE_STANDARD_RENDERER)
 #include "fog_pass.hpp"
 #endif
+#ifdef TA_SYNC_CHAINS
+// Projective vertices are in viewport pixels. For positive clip W the
+// projected triangle, even after clipping, stays inside its XY bounds.
+// Pad for raster precision. Fall back to the full surface for unusual
+// inputs, including geometry that straddles the projection plane.
+static bool rasterBounds(const PgraphProjectiveDraw& d, const PgraphProjectiveVertex* v,
+                         D3D12_BOX& box) {
+    float x0=float(d.width), y0=float(d.height), x1=0, y1=0;
+    for(UINT i=0;i<d.vertex_count;++i){
+        const float *p=v[i].position;
+        if(!(p[3]>=1e-8f && p[3]<=1e8f && std::abs(p[0])<=16384 && std::abs(p[1])<=16384))
+            return false;
+        x0=(std::min)(x0,p[0]); x1=(std::max)(x1,p[0]);
+        y0=(std::min)(y0,p[1]); y1=(std::max)(y1,p[1]);
+    }
+    box={(std::max)(d.left,UINT((std::max)(0,int(x0)-2))),
+         (std::max)(d.top,UINT((std::max)(0,int(y0)-2))),0,
+         (std::min)(d.right,UINT(x1)+3),(std::min)(d.bottom,UINT(y1)+3),1};
+    return box.left<box.right && box.top<box.bottom && box.right<=d.width && box.bottom<=d.height;
+}
+#endif
 double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw& d, const PgraphProjectiveVertex* vertices,
           const BYTE* texture, UINT* color, UINT* depth,
           const std::vector<UINT>& counts, const BYTE* const* textures=nullptr,
@@ -495,6 +530,9 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
     // Allocate a distinct upload for each bound SRV, even for equal dimensions.
     // Retain the pool between frames; store indices across vector growth.
     size_t binding[24];
+#ifdef TA_REUSE_SLOT
+    bool exactMatch[24]{};
+#endif
     for (UINT i=0;i<materials;++i) {
         const auto& spec=states ? states[i] : d;
         auto fmt=(bc3Mask & (1u<<i)) ? DXGI_FORMAT_BC3_UNORM : resources.defaultFormat;
@@ -528,6 +566,7 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
             if(vacant==resources.textures.size()) vacant=j;
             if(m.initialized && m.uploaded.size()==spec.texture_bytes &&
                !memcmp(m.uploaded.data(),textures ? textures[i] : texture,spec.texture_bytes)){
+                exactMatch[i]=true;
                 vacant=j;
                 break;
             }
@@ -587,9 +626,11 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
     std::vector<UINT> z(depth ? d.width*d.height : 0);
     for (size_t i=0; i<z.size(); ++i) z[i] = depth[i] >> 8;
 #endif
+    const D3D12_BOX* region=nullptr;
 #ifdef TA_SYNC_CHAINS
+    D3D12_BOX bounds{};
     // Share only the synchronous color surface. Surface::initialize
-    // proves the full input against completed readback before reuse.
+    // proves the requested area against completed readback before reuse.
     // D24 is kept within a joined submission only. After a publication
     // always re-import it, even when the guest addresses have not changed.
     if(depth && !residentColor && !residentDepth && pitch==2560 && !tail &&
@@ -597,6 +638,7 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
         static Surface sharedColor(ctx,608,464,DXGI_FORMAT_B8G8R8A8_UNORM,
             D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,D3D12_RESOURCE_STATE_RENDER_TARGET);
         residentColor=&sharedColor;
+        if(rasterBounds(d,vertices,bounds)) region=&bounds;
     }
 #endif
     auto& target = residentColor ? *residentColor : resources.target;
@@ -604,8 +646,8 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
 #ifdef TA_STEADY
     LARGE_INTEGER stageBegin,stageEnd;
     QueryPerformanceCounter(&stageBegin);
-    target.initialize(ctx,color,pitch);
-    if(depth) depthTarget.initialize(ctx,depth,pitch,true);
+    target.initialize(ctx,color,pitch,false,region);
+    if(depth) depthTarget.initialize(ctx,depth,pitch,true,region);
 #else
     target.initialize(ctx, color);
     if (depth) depthTarget.initialize(ctx, z.data());
@@ -621,7 +663,13 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
         requested+=length;
         // Binding above has validated format, extents, mip count and byte span.
         // Only this immutable sampled resource can skip COPY_DEST transitions.
-        if(m.initialized && m.uploaded.size()==length && !memcmp(input,m.uploaded.data(),length)){
+        if(
+#ifdef TA_REUSE_SLOT
+           // The search already compared this immutable snapshot. Bindings
+           // are distinct indices and remain valid across vector growth.
+           exactMatch[i] ||
+#endif
+           (m.initialized && m.uploaded.size()==length && !memcmp(input,m.uploaded.data(),length))){
             ++hits;
             saved+=length;
         }else{
@@ -677,6 +725,7 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
                 d.alpha_func,d.alpha_ref,d.address_u,d.address_v,d.filter_linear,bias,d.mip_first,d.mip_last};
     D3D12_VIEWPORT viewport{0,0,float(d.width),float(d.height),0,1};
     D3D12_RECT rect{LONG(d.left),LONG(d.top),LONG(d.right),LONG(d.bottom)};
+    if(region) rect={LONG(region->left),LONG(region->top),LONG(region->right),LONG(region->bottom)};
     auto list = ctx.list.Get();
     list->SetGraphicsRootSignature(ctx.root.Get());
     ID3D12DescriptorHeap* heaps[] = {ctx.srv.Get()};
@@ -794,7 +843,7 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
     if (tail) chain_flat(ctx,target,vb.Get(),UINT(total),tail);
     else
 #endif
-    target.copyOut(ctx);
+    target.copyOut(ctx,region);
     const bool readDepth=depth && (TA_CHAIN<3 || d.depth_write || verifyDepth);
     if (readDepth) depthTarget.copyOut(ctx);
     else if (depth) {
@@ -810,8 +859,8 @@ double draw(Context& ctx, BatchResources& resources, const PgraphProjectiveDraw&
     else
 #endif
 #ifdef TA_STEADY
-    target.unpack(color,pitch);
-    if(readDepth) depthTarget.unpack(depth,pitch,true);
+    target.unpack(color,pitch,false,region);
+    if(readDepth) depthTarget.unpack(depth,pitch,true,region);
 #else
     target.unpack(color);
     if (readDepth) depthTarget.unpack(z.data());

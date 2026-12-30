@@ -32,7 +32,13 @@ static unsigned fx_profile(int projective) {
                t->pitch==512 && s_gpu.idx_count==4 && !s_gpu.alpha_enabled)return 10;
         }
     }
-    if(!forest.enabled || !forest.active || !forest.sample || forest.paired ||
+    // The outpost level-up strip multiplies diffuse by one in CD instead
+    // of AB. Texture sampling is disabled even if a descriptor is left.
+    const int rewardStrip=forest.outpost && projective==1 && s_gpu.inline_active &&
+        s_gpu.prim==NV_PRIM_TRIANGLE_STRIP && (s_gpu.idx_count==35 || s_gpu.idx_count==67) &&
+        s_gpu.transform_mode==4 && p->rgb_in[0]==0x2004 && !s_gpu.stencil_enabled &&
+        s_gpu.blend_dfactor==NV097_BLEND_ONE;
+    if(!forest.enabled || !forest.active || (!forest.sample && !rewardStrip) || forest.paired ||
        !s_gpu.idx_count || s_gpu.idx_count>1024 || s_gpu.sample_mask ||
        !s_gpu.combiner_ready || !p->configured || p->control!=1 || p->shader ||
        p->rgb_out[0]!=0xc00 || p->alpha_out[0]!=0xc00 ||
@@ -56,6 +62,7 @@ static unsigned fx_profile(int projective) {
     if(!projective && p->rgb_in[0]==0x2004 && s_gpu.transform_mode==4)
         return s_gpu.blend_dfactor==NV097_BLEND_ONE ? 1 :
                s_gpu.blend_dfactor==NV097_BLEND_ONE_MINUS_SRC_ALPHA ? 2 : 0;
+    if(rewardStrip && s_gpu.shade_mode==0x1d01 && s_gpu.depth_enabled)return 3;
     if(projective && p->rgb_in[0]==0x04200000 && (s_gpu.transform_mode==6 ||
         (s_gpu.transform_mode==4 && s_gpu.idx_count<=67)) &&
        s_gpu.shade_mode==0x1d01 && s_gpu.depth_enabled)

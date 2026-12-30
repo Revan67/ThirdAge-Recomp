@@ -1,9 +1,9 @@
 # Adapted from ThyHolyJebus77's ThirdAge-Recomp PR #2.
-# See BUILD.md. Each profile owns its tools, generated sources and executable.
+# See BUILD.md. One gameplay build owns the staged runtime and generated sources.
 param(
     [switch]$SkipAnalysis,
     [switch]$CombatCandidate,
-    [ValidateSet('Reference', 'Geometry', 'Verify', 'Combined')]
+    [ValidateSet('Combined')]
     [string]$Collector = 'Combined',
     [switch]$Debug,
     [switch]$DryRun,
@@ -14,15 +14,10 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Vendor = Join-Path $RepoRoot 'vendor\xboxrecomp'
 $Patch = Join-Path $RepoRoot 'scripts\xboxrecomp-flag-joins.patch'
-$Work = Join-Path $RepoRoot 'build\repro'
-if ($PSBoundParameters.ContainsKey('Collector') -and !$CombatCandidate) {
-    throw '-Collector requires -CombatCandidate.'
-}
-$ProfileArgs = @()
-if ($CombatCandidate) {
-    $Work = Join-Path $RepoRoot 'build\combat-candidate'
-    $ProfileArgs = @('--combat-candidate')
-}
+$SteeringPatch = Join-Path $RepoRoot 'scripts\xboxrecomp-rsqrtps.patch'
+# -CombatCandidate and -Collector Combined remain aliases for old invocations.
+$Work = Join-Path $RepoRoot 'build\gameplay'
+$ProfileArgs = @('--gameplay')
 $ToolsDir = Join-Path $Work 'xbox'
 $BuildDir = Join-Path $Work 'cmake'
 $Recomp = Join-Path $Work 'recomp'
@@ -89,13 +84,13 @@ function Invoke-Step {
 if (!(Test-Path -LiteralPath "$Vendor\.git")) { throw 'Run git submodule update --init --recursive first.' }
 $head = & $Git -C $Vendor rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $head -ne $Pin) { throw "Expected XboxRecomp $Pin. Use a clean checkout with its pinned submodule." }
-foreach ($file in @($Patch, $SeedFunctions, $ManualC, $XbePath)) {
+foreach ($file in @($Patch, $SteeringPatch, $SeedFunctions, $ManualC, $XbePath)) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing input: $file" }
 }
 if ((Get-FileHash -LiteralPath $XbePath).Hash -ne 'a45ca85284a12b86877ebe37e9e86741f166207bfc5a4355df990fa341a2485d') {
     throw 'Unsupported default.xbe. Check the North American version 8 identity in README.md.'
 }
-$identity = @($Pin, (Get-FileHash $Patch).Hash, (Get-FileHash $SeedFunctions).Hash, (Get-FileHash $ManualC).Hash) -join ':'
+$identity = @($Pin, (Get-FileHash $Patch).Hash, (Get-FileHash $SteeringPatch).Hash, (Get-FileHash $SeedFunctions).Hash, (Get-FileHash $ManualC).Hash) -join ':'
 if (!(Test-Path -LiteralPath $Python -PathType Leaf)) { throw 'Create the local .venv and install Capstone (BUILD.md).' }
 if ($SkipAnalysis) {
     if (!(Test-Path $Stamp) -or (Get-Content $Stamp -Raw).Trim() -ne $identity -or
@@ -110,6 +105,8 @@ if ($SkipAnalysis) {
     Invoke-Step 'Select pin' $Git @('checkout','--quiet','--detach',$Pin) $ToolsDir
     Invoke-Step 'Apply compiler fixes' $Git @('apply','--check',$Patch) $ToolsDir
     Invoke-Step 'Patch isolated tools' $Git @('apply',$Patch) $ToolsDir
+    Invoke-Step 'Check steering patch' $Git @('apply','--check',$SteeringPatch) $ToolsDir
+    Invoke-Step 'Patch packed steering' $Git @('apply',$SteeringPatch) $ToolsDir
     Invoke-Step 'Parse XBE' $Python @('-m','tools.xbe_parser',$XbePath,'--json',$AnalysisJson) $ToolsDir
     Invoke-Step 'Disassemble' $Python @('-m','tools.disasm',$XbePath,'--analysis-json',$AnalysisJson,'--text-only','--seed-functions',$SeedFunctions,'--extra-sections','D3D,XPP,XGRPH,D3DX,DSOUND,DOLBY') $ToolsDir
     Invoke-Step 'Identify functions' $Python @('-m','tools.func_id',$XbePath,'-v') $ToolsDir
@@ -120,12 +117,14 @@ if ($SkipAnalysis) {
         Set-Content -LiteralPath $Stamp -Value $identity -Encoding ASCII
     }
 }
+Invoke-Step 'Verify packed steering' $Python @('-B', "$RepoRoot\scripts\verify_steering.py", $GenDir)
 Invoke-Step 'Prepare guarded GP service' $Python (@('-B', "$RepoRoot\scripts\prepare_clean_audio.py") + $ProfileArgs)
 Invoke-Step 'Prepare D3D12 gameplay renderer' $Python (@('-B', "$RepoRoot\scripts\prepare_renderer.py") + $ProfileArgs)
+Invoke-Step 'Stage gameplay runtime' $Python @('-B', "$RepoRoot\scripts\prepare_gameplay.py")
 $configure = @("-DPython3_EXECUTABLE:FILEPATH=$Python","-DTHIRDAGE_GAMEPLAY_DIR:PATH=$Work","-DTHIRDAGE_GP_CHUNK:FILEPATH=$Work\gp\recomp_0013.c",
                "-DTHIRDAGE_APU_RESEARCH_SOURCE:FILEPATH=$ToolsDir\src\apu\thirdage_gp_service.c",'-S',$RepoRoot,'-B',$BuildDir,'-A','x64',"-DXBOXRECOMP_DIR:PATH=$ToolsDir","-DTHIRDAGE_RECOMP_DIR:PATH=$Recomp")
 # Retire the old independent combat cache switches on incremental builds.
-$profileName = if ($CombatCandidate) { $Collector } else { 'Standard' }
+$profileName = 'Combined'
 $configure += @('-UTHIRDAGE_COMBAT_*', '-UTHIRDAGE_DRAW_VERTEX_CACHE',
                 '-UTHIRDAGE_GPU_P8', '-UTHIRDAGE_GPU_EFFECTS',
                 "-DTHIRDAGE_RENDER_PROFILE:STRING=$profileName")

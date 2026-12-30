@@ -1,4 +1,4 @@
-/* Research overlay only. Included after apu_dsp.c definitions.
+/* GP mapping and command guards. Included after apu_dsp.c definitions.
  * The device lock covers runtime reset/register writes, not guest RAM stores.
  */
 #include "apu_dsp_dma_probe.h"
@@ -256,15 +256,14 @@ static bool thirdage_gp_lock_snapshot_impl(MCPXAPUState *d, uint32_t table,
                 ta_gp_command_epoch = *epoch;
                 ta_gp_command_reported = false;
                 const char *live = getenv("THIRDAGE_GP_LIVE_UPDATE");
-                const char *limit_env = getenv("THIRDAGE_GP_LIVE_UPDATES");
                 ta_gp_live = (TaGpLiveFrame){
                     .enabled = replay->published && live && !strcmp(live, "1"),
-                    .max_updates = limit_env && !strcmp(limit_env, "3") ? 3 :
-                                   limit_env && !strcmp(limit_env, "2") ? 2 : 1,
                     .owner = owner, .scratch = physical, .table = table, .table_va = table_va,
                     .limit = limit, .writers = writers,
                     .probe = replay->probe, .timeline = replay->timeline,
                 };
+                if (ta_gp_live.enabled)
+                    fprintf(stderr, "[GP-LIVE] continuous guarded service slot=%08X\n", owner + 0x810);
             } else {
                 ta_gp_command_vm = previous;
             }

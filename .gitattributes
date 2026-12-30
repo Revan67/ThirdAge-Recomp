@@ -1,1 +1,2 @@
 scripts/xboxrecomp-flag-joins.patch text eol=lf
+scripts/xboxrecomp-rsqrtps.patch text eol=lf whitespace=-blank-at-eol

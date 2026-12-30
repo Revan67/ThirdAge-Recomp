@@ -6,7 +6,9 @@ root = Path(__file__).resolve().parents[1]
 here = root / "src/d3d12"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--combat-candidate", action="store_true")
-work = root / "build" / ("combat-candidate" if parser.parse_args().combat_candidate else "repro")
+parser.add_argument("--gameplay", action="store_true")
+args = parser.parse_args()
+work = root / "build" / ("gameplay" if args.gameplay else "combat-candidate" if args.combat_candidate else "repro")
 src = work / "xbox/src"
 out = work / "gpu"
 out.mkdir(exist_ok=True)
@@ -340,6 +342,18 @@ kernel=once(kernel, """    s_gpu.tris_drawn++;
     s_gpu.drawn_offset = s_gpu.color_offset;""", """    s_gpu.tris_drawn++;
     if (s_gpu.color_write_disabled == UINT32_MAX) return;
     s_gpu.drawn_offset = s_gpu.color_offset;""")
+# The same menu draw can reach the scalar rasterizer with screen passes
+# disabled or with the software renderer. Keep its filter and coverage in sync.
+kernel=once(kernel, "    const int top_left = edge_opt_in && reciprocal_w && depth;",
+            """    const uint32_t *glow = combine && !reciprocal_w && !depth && !colors
+        ? menu_glow_source(a,b,c,uv) : NULL;
+    const int top_left = glow || (edge_opt_in && reciprocal_w && depth);""")
+kernel=once(kernel, "                    int sampled = filters[stage].sampler.base",
+            """                    if (glow) {
+                        nv2a_rc_unpack(menu_glow_sample(glow,su,sv), textures[stage]);
+                        continue;
+                    }
+                    int sampled = filters[stage].sampler.base""")
 emit("forest.c", kernel)
 source = (src / "nv2a/nv2a_pgraph_d3d11_projective.c").read_text()
 start = source.index("static const char projective_shader[]")

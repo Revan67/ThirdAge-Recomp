@@ -1,11 +1,11 @@
 #ifndef THIRDAGE_MENU_PASS_H
 #define THIRDAGE_MENU_PASS_H
 
-// Only the early, read-only-depth menu. Never retain work across a guest
-// draw: the next consumer can be a software draw or a framebuffer sampler.
+// Read-only-depth menu and reward layers. Publish every guest draw before
+// the next software draw or framebuffer sampler can consume its result.
 typedef enum {
     MENU_NONE, MENU_PARTICLES, MENU_DIFFUSE, MENU_BC2, MENU_BC3,
-    MENU_REDUCE, MENU_ADD
+    MENU_REDUCE, MENU_ADD, MENU_GLOW
 } MenuMode;
 
 #ifndef __cplusplus
@@ -13,6 +13,7 @@ extern int forest_menu(MenuMode, const PgraphProjectiveVertex*, unsigned,
                        const uint8_t*, unsigned, unsigned, uint32_t*, const uint32_t*);
 static struct {
     MenuMode mode;
+    int glow;
     unsigned count;
     uint32_t *color;
     const uint32_t *depth;
@@ -34,11 +35,20 @@ static int menu_projective_options(void)
 static MenuMode menu_mode(int projective, const Texture *t)
 {
     const Nv2aCombiner *p = &s_gpu.combiner;
+    // After the opening horse, forest.sample stays nonzero. Later menus reuse
+    // large screen-space panels with clamped textures over an active scene.
+    // Keep particles, flat fills and reduction passes on their existing paths.
+    // The normal material, depth, alpha and coverage tests still apply.
+    const int strip = s_gpu.prim == NV_PRIM_TRIANGLE_STRIP && s_gpu.idx_count == 4;
+    if ((forest.sample || forest.active) &&
+        (projective != 2 || !strip || s_gpu.sample_mask != 1 ||
+         (t->format_word != 0x07910e29 && t->format_word != 0x07710e29 &&
+          t->format_word != 0x05510e29)))
+        return MENU_NONE;
     const int main = s_gpu.pitch == 2560 && s_gpu.clip_x == 32 && s_gpu.clip_y == 16 &&
                      s_gpu.clip_w == 576 && s_gpu.clip_h == 448;
-    const int strip = s_gpu.prim == NV_PRIM_TRIANGLE_STRIP && s_gpu.idx_count == 4;
-    if (forest.sample || forest.active || forest.collecting || forest.paired || forest_override ||
-        !FOREST_OPTION(TA_D3D12) || FOREST_OPTION(TA_PAIR) || s_gpu.color_write_disabled ||
+    if (forest.collecting || forest.paired || forest_override ||
+        FOREST_OPTION(TA_PAIR) || s_gpu.color_write_disabled ||
         surface_bpp() != 4 || s_gpu.depth_write || s_gpu.depth_clamp || s_gpu.stencil_enabled ||
         !s_gpu.blend_enable || s_gpu.blend_equation != NV097_BLEND_FUNC_ADD ||
         s_gpu.blend_sfactor != NV097_BLEND_SRC_ALPHA || !s_gpu.combiner_ready ||
@@ -46,7 +56,7 @@ static MenuMode menu_mode(int projective, const Texture *t)
         return MENU_NONE;
 
     if (!projective) {
-        if (!forestOptions.screenPasses || s_gpu.transform_mode != 4 || !strip ||
+        if (s_gpu.transform_mode != 4 || !strip ||
             s_gpu.alpha_enabled || s_gpu.depth_func != 0x207 || s_gpu.blend_dfactor != NV097_BLEND_ONE ||
             s_gpu.sample_mask != 1 || !nv2a_rc_is_double_modulate(p) || !t->valid ||
             t->format_word != 0x11e29 || t->addr_u != 3 || t->addr_v != 3 || t->pitch != t->width * 4)
@@ -87,8 +97,57 @@ static MenuMode menu_mode(int projective, const Texture *t)
     }
 }
 
+// The title magnifies the last 64x64 reduction inside a shared 256x256
+// texture. Match the exact subrectangle and its mapping on both triangles.
+static int menu_glow_triangle(const float *a, const float *b, const float *c,
+                              const float uv[4][3][2])
+{
+    const float *xy[] = {a,b,c};
+    if ((texture_stage(0)->filter & 0x0f000000u) != 0x02000000u) return 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        const float x = xy[i][0], y = xy[i][1];
+        if ((x != 32.5f && x != 608.5f) || (y != 16.5f && y != 464.5f) ||
+            uv[0][i][0] != (x == 32.5f ? 132.f : 196.f) ||
+            uv[0][i][1] != (y == 16.5f ? 4.f : 68.f)) return 0;
+    }
+    return 1;
+}
+
+static const uint32_t *menu_glow_source(const float *a, const float *b, const float *c,
+                                         const float uv[4][3][2])
+{
+    const Texture *t = texture_stage(0);
+    if (!menu_glow_triangle(a,b,c,uv) || menu_mode(0,t) != MENU_ADD) return NULL;
+    const uint64_t src = t->offset, last = src + 256*256*4;
+    const uint64_t dst = dma_resolve(s_gpu.color_offset);
+    if ((src & 3) || src < XBOX_CONTIG_BASE ||
+        last > (uint64_t)XBOX_CONTIG_BASE + xbox_ContiguousAllocatedBytes() ||
+        (src < dst + 464*2560 && dst < last)) return NULL;
+    return (const uint32_t*)((const uint8_t*)xbox_GetMemoryOffset() + src);
+}
+
+// Match FogPass. Sample at texel centers and keep every tap inside the
+// reduction, including at the edges where an unrelated image abuts it.
+static uint32_t menu_glow_sample(const uint32_t *image, float u, float v)
+{
+    u = fminf(195.f, fmaxf(132.f, u - 0.5f));
+    v = fminf(67.f, fmaxf(4.f, v - 0.5f));
+    const unsigned x = (unsigned)u, y = (unsigned)v;
+    const unsigned dx = x < 195, dy = y < 67 ? 256 : 0;
+    const uint32_t *p = image + y*256 + x;
+    uint32_t color = 0xff000000u;
+    for (unsigned shift = 0; shift < 24; shift += 8) {
+        const float a = (p[0] >> shift) & 255, b = (p[dx] >> shift) & 255;
+        const float c = (p[dy] >> shift) & 255, d = (p[dy+dx] >> shift) & 255;
+        const float top = a + (b-a)*(u-x), bottom = c + (d-c)*(u-x);
+        color |= (uint32_t)(top + (bottom-top)*(v-y) + 0.5f) << shift;
+    }
+    return color;
+}
+
 static int menu_begin(int projective, uint8_t *zeta)
 {
+    if (!FOREST_OPTION(TA_D3D12) || (!projective && !forestOptions.screenPasses)) return 0;
     const Texture *t = texture_stage(0);
     MenuMode mode = menu_mode(projective, t);
     if (!mode || (projective && !zeta)) return 0;
@@ -119,9 +178,12 @@ static int menu_begin(int projective, uint8_t *zeta)
         if (z < XBOX_CONTIG_BASE || z > limit || end - dst > limit - z || (z < end && dst < z + (end - dst)))
             return 0;
     }
+    // A reward layer can follow queued gameplay draws. Publish those first,
+    // before reading either the source texture or the destination for blending.
     forest_flush();
     if (!surface_begin_batch(mem)) return 0;
     menu.mode = mode;
+    menu.glow = mode == MENU_ADD;
     menu.color = (uint32_t*)s_surface;
     menu.depth = (const uint32_t*)zeta;
     menu.texture = mode == MENU_DIFFUSE ? NULL : mem + t->offset;
@@ -132,7 +194,8 @@ static void menu_submit(void)
 {
     if (!menu.count) return;
     const Texture *t = texture_stage(0);
-    if (!forest_menu(menu.mode, menu.vertices, menu.count, menu.texture, t->width, t->height,
+    const MenuMode mode = menu.glow && menu.count == 6 ? MENU_GLOW : menu.mode;
+    if (!forest_menu(mode, menu.vertices, menu.count, menu.texture, t->width, t->height,
                      menu.color, menu.depth)) forest_fail("menu compute");
     s_gpu.tris_drawn += menu.count / 3;
     s_gpu.drawn_offset = s_gpu.color_offset;
@@ -150,7 +213,14 @@ static int menu_triangle(const float *a, const float *b, const float *c, uint32_
     int ok = uv && (screen_space ? !w && !z && !colors : w && z && colors);
     // Tiny strips cost less to render directly than to synchronize a queue.
     const float area = (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
-    if (!menu.count && menu.mode != MENU_PARTICLES && fabsf(area) < 12000.f) ok = 0;
+    if (!menu.count && menu.mode != MENU_PARTICLES && fabsf(area) < 12000.f) {
+        // A clipped 512x128 reward strip can start with a thin corner.
+        // Draw it immediately on the CPU and keep the larger triangles
+        // eligible. The later dispatch reads that updated color surface.
+        if ((forest.sample || forest.active) && menu.mode == MENU_BC2 &&
+            texture_stage(0)->format_word == 0x07910e29) return 0;
+        ok = 0;
+    }
     for (unsigned i = 0; ok && i < 3; ++i) {
         ok = isfinite(xy[i][0]) && isfinite(xy[i][1]) &&
              isfinite(uv[0][i][0]) && isfinite(uv[0][i][1]);
@@ -173,6 +243,7 @@ static int menu_triangle(const float *a, const float *b, const float *c, uint32_
         return 0;
     }
     if (area == 0) return 1;
+    if (menu.glow && !menu_glow_triangle(a,b,c,uv)) menu.glow = 0;
     if (menu.count == sizeof(menu.vertices)/sizeof(menu.vertices[0])) menu_submit();
     for (unsigned i = 0; i < 3; ++i) {
         PgraphProjectiveVertex *v = &menu.vertices[menu.count++];
@@ -190,8 +261,10 @@ static int menu_triangle(const float *a, const float *b, const float *c, uint32_
 static void menu_end(void)
 {
     if (!menu.mode) return;
-    menu_submit();
-    ++forest.draws;
+    if (menu.count) {
+        menu_submit();
+        ++forest.draws;
+    }
     menu.mode = MENU_NONE;
 }
 #endif

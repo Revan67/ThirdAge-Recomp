@@ -10,16 +10,23 @@ This project recompiles the North American original Xbox version of *The Lord of
 
 ## Start playing
 
-1. Bring your own extracted game files, a Windows x64 PC with a D3D12 GPU and an XInput controller.
-2. Follow the [Windows build guide](BUILD.md#first-build) for the **Combined** profile. This is a source build and requires Visual Studio's C++ tools and Python.
-3. [Launch with isolated saves](BUILD.md#launch-the-release-build). Start muted for the first pass.
-4. Pick a [playtest route](docs/TESTING.md) and [report your result](https://github.com/Revan67/ThirdAge-Recomp/issues). A successful save and reload is useful, too.
+Use a Windows x64 PC with a D3D12 GPU, a physical XInput controller and your own [supported Xbox copy](#verified-reference-input). The launcher and the source build share one **Combined D3D12** gameplay configuration.
+
+| What you have | Where to start |
+| --- | --- |
+| A complete portable playtest ZIP | Extract the whole ZIP to a writable folder. Open `ThirdAgeLauncher.exe`, select **Add ISO** or **Choose folder**, then **Play**. The [launcher guide](launcher/Player/README.md) covers first setup, saves and updates. The package includes the tools to build locally. |
+| A source checkout and your extracted game | Follow the [Windows build guide](BUILD.md#first-build). Run `.\scripts\build.ps1` from the repository root, then [launch with isolated saves](BUILD.md#launch-the-release-build). |
+| A source checkout to work on the launcher | Start with the [WPF launcher and package instructions](launcher/README.md). You can build the interface and run synthetic tests without a disc. |
+
+**v0.2.12** is the latest locally tested launcher version. GitHub's **Download ZIP** contains source. A playable portable installation also needs the toolchain and manifest from a complete playtest package. A commit to this repository does not trigger an update.
+
+Start muted for the first pass. Pick a [playtest route](docs/TESTING.md) and [report your result](https://github.com/Revan67/ThirdAge-Recomp/issues). A successful save and reload is useful, too.
 
 ## What works so far
 
-The opening Ringwraith fight and Idrial's arrival are our baseline. Local Windows runs have also reached exploration, cleared groups of one, two and three Orcs, and reached victory and level-up. A separate run loaded an existing Elven Outpost save.
+The opening Ringwraith fight and Idrial's arrival are our baseline. Local runs reached Eregion, fought groups of one, two and three Orcs, and advanced through the level-up and reward screens. A separate run loaded an Elven Outpost save and entered the Elven Waystation.
 
-Look out for tight battle shots, short frame-rate drops, overlapping hint text and scenery that changes as you turn. Audio, controller steering and save persistence need more coverage. See [current status](docs/STATUS.md) and the [coverage matrix](docs/GAMEPLAY_COVERAGE.md) for the limits of those results.
+Recent work targets combat pauses, forest rendering behind rewards, audio continuity and the battle camera. The English title choices render at 1080p. Other screens and 3D scenes retain the original framebuffer. Please check the three-Orc rewards, movement with a physical controller, water and dialogue balance, and reloading a fresh save. See [current results](docs/STATUS.md#local-v0212-checks) and the [coverage matrix](docs/GAMEPLAY_COVERAGE.md) for the limits of those tests.
 
 ## Verified reference input
 
@@ -34,6 +41,6 @@ Use the North American Xbox release, **EA-095**, title ID `4541005F`, version **
 
 ## Contributing
 
-Start with the [documentation index](docs/README.md) and [playability roadmap](docs/PLAYABILITY_ROADMAP.md). Focused fixes, reproducible bug reports and documentation improvements are welcome. Keep dumps, assets, generated game code, builds, saves, research and private logs out of commits and issue attachments.
+Start with the [documentation index](docs/README.md) and [playability roadmap](docs/PLAYABILITY_ROADMAP.md). Focused fixes, reproducible bug reports and documentation improvements are welcome. Keep dumps, assets, generated game code, builds, saves, research and private logs out of commits and issue attachments. The launcher exports diagnostics locally. [Review and redact them](docs/TESTING.md#diagnostics-and-privacy) before sharing any details.
 
 Original project code is [GPL-2.0-or-later](LICENSE). See [licensing and distribution](docs/LICENSING.md) for third-party notices and scope. This unofficial project has no affiliation with or endorsement from Electronic Arts, Warner Bros., Tolkien Enterprises, Microsoft or the original developers. No game content is provided.

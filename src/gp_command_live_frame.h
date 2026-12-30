@@ -1,7 +1,7 @@
-/* Included only in the opt-in Third Age diagnostic APU overlay. */
+/* Guarded GP frames for the current audio mapping. */
 typedef struct {
     bool enabled, waiting;
-    unsigned updates, max_updates;
+    unsigned updates;
     uint32_t owner, scratch, table, table_va, limit;
     volatile long long *writers;
     DspOfflineProbe probe;
@@ -263,9 +263,15 @@ static void thirdage_gp_live_frame(MCPXAPUState *d, float mixbins[32][32])
                 published = _InterlockedCompareExchange(
                     (volatile long *)(destination + 16), completed, 2) == 2;
             valid = published;
-            if (published) ++live->updates;
-            live->waiting = false;
-            live->enabled = published && live->updates < live->max_updates;
+            if (published) {
+                ++live->updates;
+                /* The probe's 4096-transfer guard bounds one transaction, not
+                 * the lifetime of this audio mapping. Start the next budget
+                 * only after validated DSP execution and atomic writeback.
+                 * Preserve the VM, timeline and frame sequence across calls. */
+                live->probe.dma.serviced = 0;
+                live->waiting = false;
+            }
             fprintf(stderr, "[GP-LIVE-UPDATE] slot=%08X published=%d update=%u\n",
                     live->owner + 0x810, published, live->updates);
         }
